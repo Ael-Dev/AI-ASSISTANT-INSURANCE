@@ -1,6 +1,8 @@
+
 """Agente de políticas: reformula, consulta el RAG de forma obligatoria y responde.
 
 Es un grafo de LangGraph con tres pasos fijos. El modelo no decide si consulta el RAG.
+Incluye validación de entradas y filtrado de información sensible en las salidas.
 """
 
 # Librería estándar
@@ -17,19 +19,37 @@ from pydantic import ValidationError
 # Módulos del proyecto
 from src.config.model_factory import create_default_llm
 from src.config.settings import Settings
-from src.prompts.system_prompts import POLICY_AGENT_SYSTEM_PROMPT, QUERY_REWRITE_SYSTEM_PROMPT
+from src.prompts.system_prompts import (
+    POLICY_AGENT_SYSTEM_PROMPT,
+    QUERY_REWRITE_SYSTEM_PROMPT,
+)
 from src.schemas.query import AssistantAnswer, PolicyAnswer, SearchPlan
+
+# Controles de seguridad
+from src.security.validators.input_validator import validate_user_input
+from src.security.guardrails.output_filter import filter_sensitive_output
+
 
 # Intentos para obtener un JSON válido del modelo antes de rendirse
 MAX_GENERATION_ATTEMPTS = 2
 
 # Mensaje cuando el modelo no devuelve una respuesta válida
-GENERATION_FAILED_MESSAGE = "No pude generar una respuesta válida. Intenta de nuevo."
+GENERATION_FAILED_MESSAGE = (
+    "No pude generar una respuesta válida. Intenta de nuevo."
+)
+
+# Mensaje cuando el validador bloquea una pregunta
+INPUT_BLOCKED_MESSAGE = (
+    "Tu consulta fue bloqueada por el filtro de seguridad. "
+    "Motivo: posible intento de manipulación de instrucciones. "
+    "Revisa y reformula tu pregunta."
+)
 
 # Máximo de consultas al RAG cuando la pregunta es compuesta
 MAX_SEARCH_QUERIES = 2
 
-# Una pregunta es compuesta si tiene varios signos de pregunta o une otra con "y qué", "y cómo"
+# Una pregunta es compuesta si tiene varios signos de pregunta
+# o une otra con "y qué", "y cómo"
 COMPOUND_QUESTION_PATTERN = re.compile(
     r"\by\s+(qué|que|cómo|como|cuál|cual|cuáles|cuándo|cuánto|dónde|quién|por qué)\b",
     re.IGNORECASE,
@@ -39,85 +59,90 @@ COMPOUND_QUESTION_PATTERN = re.compile(
 # Detectar de forma determinista si la pregunta trae dos temas
 def is_compound_question(question: str) -> bool:
     """No usa el modelo, así las preguntas simples no pagan una llamada extra."""
-    # Varias preguntas escritas con sus propios signos
+
     if question.count("?") > 1:
         return True
-    # Una segunda pregunta unida con "y" más una palabra interrogativa
+
     return bool(COMPOUND_QUESTION_PATTERN.search(question))
 
 
 # Datos que viajan entre los pasos del grafo
 class PolicyState(TypedDict, total=False):
-    # Pregunta original del usuario
     question: str
-    # Consultas reformuladas para el RAG
     search_queries: list[str]
-    # Resultado de la tool con los fragmentos y su artefacto
     retrieval_message: ToolMessage
-    # Respuesta estructurada del modelo
     policy_answer: PolicyAnswer
 
 
 # Elegir las fuentes que el modelo declaró usar, descartando ids inválidos
-def select_used_sources(artifact: list[dict], used_source_ids: list[int]) -> list[str]:
-    """Solo pasan los ids que existen en lo recuperado. El modelo no puede inventar fuentes."""
-    # Armar el texto de cada fuente usada en el orden recuperado
+def select_used_sources(
+    artifact: list[dict],
+    used_source_ids: list[int],
+) -> list[str]:
+    """Solo pasan los ids que existen en lo recuperado."""
+
     sources: list[str] = []
+
     for item in artifact:
         if item["id"] in used_source_ids:
             source = f"{item['document_name']} | {item['topic']}".rstrip(" |")
-            # Evitar fuentes repetidas
+
             if source not in sources:
                 sources.append(source)
-    # Devolver las fuentes válidas y únicas
+
     return sources
 
 
 # Crear el grafo: reformular, recuperar y responder
 def create_policy_agent(settings: Settings, rag_tool: BaseTool):
     """El modelo se cambia por variables de entorno sin tocar este código."""
-    # Crear el modelo configurado
+
     model = create_default_llm(settings)
-    # Modelo que devuelve el plan de búsqueda validado con Pydantic
+
     query_planner = model.with_structured_output(SearchPlan)
-    # Modelo que devuelve la respuesta validada con Pydantic
     answer_model = model.with_structured_output(PolicyAnswer)
 
-    # Paso 1: usar la pregunta tal cual y separarla en máximo 2 solo si es compuesta
+    # Paso 1: reformular la pregunta si es compuesta
     def rewrite_question(state: PolicyState) -> dict:
-        # Usar la pregunta original sin llamar al modelo si no parece compuesta
+
         if not is_compound_question(state["question"]):
             return {"search_queries": [state["question"]]}
 
-        # Pedir al modelo que separe los dos temas
         try:
             plan = query_planner.invoke(
-                [SystemMessage(QUERY_REWRITE_SYSTEM_PROMPT), HumanMessage(state["question"])]
+                [
+                    SystemMessage(QUERY_REWRITE_SYSTEM_PROMPT),
+                    HumanMessage(state["question"]),
+                ]
             )
-        # Usar la pregunta original si el modelo no devolvió un plan válido
+
         except (OutputParserException, ValidationError):
             return {"search_queries": [state["question"]]}
-        # Usar la pregunta original si el modelo no la separó
+
         if plan is None or len(plan.queries) < 2:
             return {"search_queries": [state["question"]]}
-        # Devolver las dos consultas separadas
-        return {"search_queries": plan.queries[:MAX_SEARCH_QUERIES]}
 
-    # Paso 2: consultar el RAG siempre, sin dejarlo a decisión del modelo
+        return {
+            "search_queries": plan.queries[:MAX_SEARCH_QUERIES]
+        }
+
+    # Paso 2: consultar el RAG obligatoriamente
     def retrieve_documents(state: PolicyState) -> dict:
-        # Armar la llamada a la tool como si la hubiera pedido el modelo
+
         tool_call = {
             "name": rag_tool.name,
             "args": {"queries": state["search_queries"]},
             "id": "forced_retrieval",
             "type": "tool_call",
         }
-        # Ejecutar la tool y guardar su ToolMessage con el artefacto
-        return {"retrieval_message": rag_tool.invoke(tool_call)}
 
-    # Paso 3: responder con los fragmentos recibidos como resultado de tool
+        return {
+            "retrieval_message": rag_tool.invoke(tool_call)
+        }
+
+    # Paso 3: generar la respuesta usando los documentos recuperados
     def generate_answer(state: PolicyState) -> dict:
-        # Reconstruir el turno: pregunta, llamada a la tool y resultado de la tool
+
         messages = [
             SystemMessage(POLICY_AGENT_SYSTEM_PROMPT),
             HumanMessage(state["question"]),
@@ -133,42 +158,79 @@ def create_policy_agent(settings: Settings, rag_tool: BaseTool):
             ),
             state["retrieval_message"],
         ]
-        # Intentar dos veces obtener la respuesta validada por Pydantic
+
         for _ in range(MAX_GENERATION_ATTEMPTS):
             try:
-                return {"policy_answer": answer_model.invoke(messages)}
-            # Reintentar si el modelo devolvió un JSON vacío o inválido
+                return {
+                    "policy_answer": answer_model.invoke(messages)
+                }
+
             except (OutputParserException, ValidationError):
                 continue
-        # Responder con un aviso claro en lugar de fallar, sin fuentes
-        return {"policy_answer": PolicyAnswer(answer=GENERATION_FAILED_MESSAGE)}
 
-    # Unir los pasos en orden fijo
+        return {
+            "policy_answer": PolicyAnswer(
+                answer=GENERATION_FAILED_MESSAGE
+            )
+        }
+
+    # Construir el grafo con los tres pasos en orden fijo
     graph = StateGraph(PolicyState)
+
     graph.add_node("rewrite_question", rewrite_question)
     graph.add_node("retrieve_documents", retrieve_documents)
     graph.add_node("generate_answer", generate_answer)
+
     graph.add_edge(START, "rewrite_question")
     graph.add_edge("rewrite_question", "retrieve_documents")
     graph.add_edge("retrieve_documents", "generate_answer")
     graph.add_edge("generate_answer", END)
 
-    # Devolver el grafo compilado
     return graph.compile()
 
 
 # Invocar el grafo y devolver la respuesta con las fuentes realmente usadas
-def ask_policy_agent(agent, question: str, session_id: str) -> AssistantAnswer:
-    """El usuario solo envía la pregunta. Las fuentes se validan contra lo recuperado."""
-    # Ejecutar los tres pasos
+def ask_policy_agent(
+    agent,
+    question: str,
+    session_id: str,
+) -> AssistantAnswer:
+    """Valida la entrada, ejecuta el agente y filtra la respuesta."""
+
+    # 1. Validar la pregunta antes de ejecutar LangGraph
+    validation = validate_user_input(question)
+
+    # Si la pregunta no es válida, bloquear la ejecución
+    if not validation.is_valid:
+        return AssistantAnswer(
+            session_id=session_id,
+            answer=validation.message or INPUT_BLOCKED_MESSAGE,
+            search_queries=[],
+            sources=[],
+        )
+
+    # 2. Ejecutar los tres pasos del grafo
     state = agent.invoke({"question": question})
-    # Tomar la respuesta del modelo y el artefacto de la tool
+
     policy_answer = state["policy_answer"]
     artifact = state["retrieval_message"].artifact
-    # Devolver la respuesta con las fuentes que el modelo declaró y existen
+
+    # 3. Validar las fuentes declaradas por el modelo
+    sources = select_used_sources(
+        artifact,
+        policy_answer.used_source_ids,
+    )
+
+    # 4. Filtrar información sensible de la respuesta
+    output_result = filter_sensitive_output(
+        policy_answer.answer
+    )
+
+    # 5. Devolver la respuesta con el esquema original
     return AssistantAnswer(
         session_id=session_id,
-        answer=policy_answer.answer,
+        answer=output_result.filtered_text,
         search_queries=state["search_queries"],
-        sources=select_used_sources(artifact, policy_answer.used_source_ids),
+        sources=sources,
     )
+
