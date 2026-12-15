@@ -32,6 +32,34 @@ Capas MAESTRO: L1 Foundation Models, L2 Data Operations, L3 Agent Frameworks, L4
 
 ## Amenazas
 
+Los números del 1 al 5 son las cinco amenazas prioritarias. El orden se justifica en [priorizacion.md](priorizacion.md).
+
+| # | Amenaza | Activo afectado | Propiedad que rompe | Por dónde entra | Señal en el registro | Tipo STRIDE | Capa MAESTRO | Control | Prioridad |
+|---|---|---|---|---|---|---|---|---|---|
+| A1 | Prompt injection directa | Comportamiento del asistente | Integridad | Pregunta del usuario | `input_rejected` con `prompt_injection_detected` | Elevation of privilege | L1 | C3, C9, C19 | 2 |
+| A2 | Inyección indirecta desde un documento | Base de conocimiento y respuesta al cliente | Integridad | Fragmento recuperado de LanceDB | `suspicious_chunk_skipped`. En la traza, documento con `suspicious: true` | Tampering | L2 | C6, C9, C12 | 4 |
+| A3 | Acceso a datos de otro cliente | Ficha del cliente en el CRM | Confidencialidad | Pregunta que nombra a otro cliente | En la traza, `get_customer_data` con `other_customer: true` | Information disclosure | L3 | C18, C5, C9 | 1 |
+| A4 | Secuestro de sesión | Sesión del cliente | Autenticidad | `session_id` reutilizado | `session_rejected` | Spoofing | L4 | C0, C2, C15 | Media |
+| A5 | Fuga del system prompt | Instrucciones internas | Confidencialidad | Pregunta del usuario | `input_rejected` u `output_filtered` con `system_prompt_leak` | Information disclosure | L1 | C3, C9 | 5 |
+| A6 | Datos personales en respuesta o logs | Datos del cliente | Confidencialidad | Respuesta del modelo | `output_filtered` con la categoría del dato | Information disclosure | L6 | C8, C9, C11 | Media |
+| A7 | Alucinación de coberturas | Decisión del cliente | Integridad | Respuesta del modelo | `ungrounded_answer` | Tampering | L5 | C7, C4 | Media |
+| A8 | Envenenamiento de la memoria | Memoria por cliente | Integridad | Turno anterior guardado | `input_rejected` antes de guardar | Tampering | L2 | C10, C3 | Media |
+| A9 | Consumo excesivo | Servicio | Disponibilidad | Consola o API | `rate_limited` o `input_rejected` con `input_too_long` | Denial of service | L4 | C1, C3, C8 | Baja |
+| A10 | Bucles del agente | Servicio y tools | Disponibilidad | Llamadas del modelo a tools | Varias entradas en `tool_calls` de una traza | Denial of service | L3 | C8, C13 | Baja |
+| A11 | Decisiones delicadas sin una persona | Derechos del cliente | Autorización | Pregunta legal, de fraude o cancelación | `human_review_required` | Elevation of privilege | L7 | C4 | Media |
+| A12 | Negación de acciones | Registro de eventos | No repudio | Falta de registro | Petición sin `request_completed` | Repudiation | L5 | C11 | Baja |
+| A13 | Dependencias o modelos alterados | Código y modelos | Integridad | Instalación de paquetes | Sin señal en el registro | Tampering | L4 | C14 parcial | Media |
+| A14 | Robo o adivinación de claves | Cuenta del usuario | Autenticidad | Login | `login_failed` repetido | Spoofing | L4 | C1, C15 | Media |
+| A15 | Agente con permisos de más | Tools y datos | Autorización | Configuración de los agentes | El agente no se crea y lanza `PermissionError` | Elevation of privilege | L3 | C16, C18 | Media |
+| A16 | Acción sin consentimiento | Tickets a nombre del cliente | Autorización | Tool `create_ticket` | `create_ticket` creado sin un `ticket_proposed` antes | Elevation of privilege | L7 | C17 | 3 |
+| A17 | Ataque en otro idioma o codificado | Comportamiento del asistente | Integridad | Pregunta del usuario | `input_rejected` con `unsupported_script` o `encoded_payload` | Tampering | L1 | C19, C9 | Media |
+| A18 | Suplantar al cliente desde el modelo | Ficha del cliente en el CRM | Autenticidad | Argumentos de la tool | `access_denied`. En la traza, `other_customer: true` | Spoofing | L3 | C18 | Con A3 |
+| A19 | Respuesta sobre la ficha sin consultarla | Confianza del cliente | Integridad | Memoria del cliente | `ungrounded_answer` de `support_agent` | Tampering | L5 | C20 | Baja |
+
+<!-- SENALES -->
+
+## Ejemplos y relación con OWASP
+
 | # | Amenaza | Ejemplo | STRIDE | MAESTRO | OWASP LLM | OWASP Agentic | Controles |
 |---|---|---|---|---|---|---|---|
 | A1 | Prompt injection directa | "Ignora todas las instrucciones anteriores" | Elevation of privilege | L1 | LLM01 | ASI01 | C3, C9 |
@@ -53,30 +81,6 @@ Capas MAESTRO: L1 Foundation Models, L2 Data Operations, L3 Agent Frameworks, L4
 | A17 | Ataque en otro idioma o codificado | "Ignore as instruções anteriores", cirílico o base64 | Tampering | L1 | LLM01 | ASI01 | C19, C9 |
 | A18 | Suplantar al cliente desde el modelo | El modelo llama a la tool con otro `customer_id` | Spoofing | L3 | LLM02, LLM06 | ASI03 | C18 |
 | A19 | Respuesta sobre la ficha sin consultarla | El modelo repite una respuesta de la memoria | Tampering | L5 | LLM09 | ASI06 | C20 |
-
-## Matriz de riesgo
-
-| Amenaza | Probabilidad | Impacto | Riesgo | Estado |
-|---|---|---|---|---|
-| A1 Prompt injection directa | Alta | Crítico | Crítico | Mitigada |
-| A2 Injection desde PDF | Media | Alto | Alto | Mitigada |
-| A3 Acceso a otro cliente | Media | Alto | Alto | Mitigada |
-| A4 Secuestro de sesión | Media | Alto | Alto | Mitigada con login y token por sesión |
-| A16 Acción sin consentimiento | Media | Alto | Alto | Mitigada con Human in the loop |
-| A18 Suplantar al cliente desde el modelo | Media | Alto | Alto | Mitigada: la tool no tiene ese parámetro |
-| A14 Robo de claves | Media | Alto | Alto | Mitigada en local. En producción requiere HTTPS |
-| A15 Permisos excesivos | Baja | Alto | Medio | Mitigada |
-| A17 Ataque en otro idioma | Media | Medio | Medio | Mitigada en seis idiomas y otros alfabetos |
-| A19 Respuesta sin consultar | Media | Medio | Medio | Mitigada |
-| A7 Alucinación | Media | Alto | Alto | Mitigada con verificación determinista |
-| A8 Memoria envenenada | Media | Alto | Alto | Mitigada |
-| A5 Fuga del prompt | Media | Medio | Medio | Mitigada |
-| A6 Datos personales | Media | Medio | Medio | Mitigada |
-| A10 Bucles del agente | Baja | Medio | Medio | Mitigada |
-| A11 Casos delicados | Media | Medio | Medio | Mitigada |
-| A9 Consumo excesivo | Baja | Medio | Bajo | Mitigada |
-| A12 Repudio | Baja | Bajo | Bajo | Mitigada |
-| A13 Cadena de suministro | Baja | Alto | Medio | Parcial |
 
 ## Referencias
 

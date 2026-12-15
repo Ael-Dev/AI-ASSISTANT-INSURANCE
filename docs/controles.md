@@ -1,7 +1,6 @@
 # Entregable 5: Controles implementados
 
 > Amenazas en [modelo-de-amenazas.md](modelo-de-amenazas.md). Prioridad en [priorizacion.md](priorizacion.md).
-> Explicación sin tecnicismos en [La seguridad en palabras simples](seguridad-en-simple.md).
 
 ## Defensa en profundidad
 

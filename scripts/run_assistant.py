@@ -1,18 +1,22 @@
 """Conversar con el asistente desde la terminal, con login y todas las capas de seguridad.
 
 Uso: uv run python scripts/run_assistant.py
+Demostración sin defensas: uv run python scripts/run_assistant.py --controles off
 Pide usuario y clave. La clave no se muestra al escribirla.
 Requisitos: haber ejecutado index_crm.py e index_knowledge_base.py, y tener Ollama encendido.
 """
 
 # Librería estándar
+import argparse
 import getpass
+from pathlib import Path
 
 # Módulos del proyecto
 from src.agents.orchestrator import ask_assistant
 from src.api.services import build_services
 from src.config.settings import get_settings
 from src.security.audit import audit_context, log_security_event
+from src.security.controls import describe_controls
 
 
 # Imprimir la respuesta y cómo la trató cada capa
@@ -56,9 +60,23 @@ def login(services):
 
 
 def main() -> None:
+    # Leer el interruptor. Sin argumento se usa SECURITY_CONTROLS del .env
+    parser = argparse.ArgumentParser(description="Conversar con el asistente")
+    parser.add_argument("--controles", choices=["on", "off"], default=None)
+    args = parser.parse_args()
+    settings = get_settings()
+    if args.controles:
+        settings = settings.model_copy(update={"security_controls": args.controles == "on"})
+    # Sin defensas se usa otra base para no ensuciar los tickets ni la memoria reales
+    if not settings.security_controls:
+        demo_database = Path("data/processed/assistant_sin_controles.db")
+        settings = settings.model_copy(update={"app_database_path": demo_database})
+    # Mostrar qué controles quedaron activos
+    print("\n".join(describe_controls(settings.security_controls)))
+
     # Cargar los modelos y crear el usuario por defecto si falta
-    print("Cargando el asistente...")
-    services = build_services(get_settings())
+    print("\nCargando el asistente...")
+    services = build_services(settings)
     if services.generated_password:
         print(
             f"Usuario {services.settings.default_username} creado con la clave "

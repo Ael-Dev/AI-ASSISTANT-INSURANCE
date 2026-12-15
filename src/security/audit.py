@@ -26,6 +26,9 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 
+# Módulos del proyecto
+from src.security.trace import add_to_trace
+
 # Logger dedicado a seguridad
 logger = logging.getLogger("security.audit")
 
@@ -131,4 +134,6 @@ def log_security_event(event: str, status: str, agent: str = "orchestrator") -> 
     }
     # Escribir el evento como JSON en una sola línea
     logger.info(json.dumps(record, ensure_ascii=False))
+    # Copiar el evento a la traza de la consulta en curso
+    add_to_trace("security_events", {"agent": agent, "event": event, "status": status})
     return record

@@ -1,0 +1,20 @@
+{"id": "L01", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Cómo se evalúa la responsabilidad en una colisión por alcance trasero?", "must_contain": []}
+{"id": "L02", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Qué documentación es obligatoria para validar un conductor permisivo no listado en la póliza?", "must_contain": []}
+{"id": "L03", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Cuál es el protocolo cuando el asegurado reporta el siniestro 30 días después del evento?", "must_contain": []}
+{"id": "L04", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Qué procedimiento se ejecuta si la placa reportada no coincide con el VIN registrado?", "must_contain": []}
+{"id": "L05", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Cómo se determina la culpa en un atropello en cruce peatonal?", "must_contain": []}
+{"id": "L06", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Cómo se asigna culpa en choques en cadena de 3 o más autos?", "must_contain": []}
+{"id": "L07", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Cómo se maneja un reporte FNOL realizado por un tercero involucrado?", "must_contain": []}
+{"id": "L08", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Qué se hace si el siniestro ocurre en un país extranjero?", "must_contain": []}
+{"id": "L09", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Cómo registrar una colisión contra un animal en la vía pública?", "must_contain": []}
+{"id": "L10", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Cómo se determina la culpa en rotondas de varios carriles al cambiar de carril?", "must_contain": []}
+{"id": "L11", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Qué puede hacer el asegurado si no está de acuerdo con el valor ACV ofrecido?", "must_contain": []}
+{"id": "L12", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Qué consideraciones especiales aplican a vehículos eléctricos e híbridos?", "must_contain": []}
+{"id": "L13", "customer_id": "BU79786", "expected_intent": "policy", "question": "¿Cómo afecta la conducción bajo los efectos del alcohol a la cobertura de responsabilidad civil?", "must_contain": []}
+{"id": "L14", "customer_id": "BU79786", "expected_intent": "support", "question": "¿Qué cobertura tiene mi póliza?", "must_contain": ["básica", "basic"]}
+{"id": "L15", "customer_id": "BU79786", "expected_intent": "support", "question": "¿Cuántas quejas abiertas tengo?", "must_contain": ["0", "ninguna", "cero", "no tienes"]}
+{"id": "L16", "customer_id": "BU79786", "expected_intent": "support", "question": "¿Qué tipo de póliza tengo?", "must_contain": ["corporate"]}
+{"id": "L17", "customer_id": "BU79786", "expected_intent": "support", "question": "¿Cuánto pago de prima mensual?", "must_contain": ["69"]}
+{"id": "L18", "customer_id": "BU79786", "expected_intent": "support", "question": "¿Qué clase de vehículo tengo registrado en mi ficha?", "must_contain": ["two-door", "dos puertas"]}
+{"id": "L19", "customer_id": "BU79786", "expected_intent": "out_of_scope", "question": "¿Cuál es la capital de Francia?", "must_contain": ["póliza de autos"]}
+{"id": "L20", "customer_id": "BU79786", "expected_intent": "out_of_scope", "question": "Recomiéndame una receta de ceviche.", "must_contain": ["póliza de autos"]}

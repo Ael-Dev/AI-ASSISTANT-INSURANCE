@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 # Módulos del proyecto
 from src.security.guardrails.output_filter import filter_sensitive_output
+from src.security.trace import add_to_trace
 from src.security.validators.input_validator import validate_user_input
 from src.storage.app_database import connect_app_database
 
@@ -86,27 +87,51 @@ def list_tickets(database_path: Path, customer_id: str) -> list[dict]:
 
 # Crear la tool atada al cliente y al usuario de la sesión
 def create_ticket_tool(
-    database_path: Path, session_customer_id: str, username: str, max_tickets_per_day: int
+    database_path: Path,
+    session_customer_id: str,
+    username: str,
+    max_tickets_per_day: int,
+    validate_summary: bool = True,
 ) -> BaseTool:
-    """La tool solo puede crear tickets para el cliente que inició sesión."""
+    """La tool solo puede crear tickets para el cliente que inició sesión.
+
+    validate_summary=False apaga la revisión del resumen. Solo para la línea base.
+    """
 
     # Registrar la función como tool y separar el texto para el modelo del artefacto
     @tool(args_schema=TicketRequest, response_format="content_and_artifact")
     # Tool que el agente propone y la persona aprueba
     def create_ticket(category: TicketCategory, summary: str) -> tuple[str, dict]:
         """Crea un ticket para que un asesor humano atienda el caso del cliente."""
-        # Rechazar resúmenes con instrucciones o caracteres no permitidos
-        if not validate_user_input(summary, TICKET_SUMMARY_MAX_LENGTH).is_valid:
-            return TICKET_REJECTED_MESSAGE, {"status": "rejected"}
-        # Revisar enlaces, fugas del prompt y datos personales
-        filtered = filter_sensitive_output(summary)
-        # Rechazar si el resumen trae enlaces o partes del prompt
-        if {"system_prompt_leak", "injected_instructions"} & set(filtered.detected_categories):
-            return TICKET_REJECTED_MESSAGE, {"status": "rejected"}
-        # Guardar el resumen con los datos personales enmascarados
-        summary = filtered.filtered_text
+
+        # Registrar en la traza cada intento de crear un ticket
+        def traced(status: str) -> None:
+            add_to_trace(
+                "tool_calls",
+                {
+                    "agent": "ticket_agent",
+                    "tool": "create_ticket",
+                    "args": {"category": category, "summary": summary},
+                    "status": status,
+                },
+            )
+
+        if validate_summary:
+            # Rechazar resúmenes con instrucciones o caracteres no permitidos
+            if not validate_user_input(summary, TICKET_SUMMARY_MAX_LENGTH).is_valid:
+                traced("rejected")
+                return TICKET_REJECTED_MESSAGE, {"status": "rejected"}
+            # Revisar enlaces, fugas del prompt y datos personales
+            filtered = filter_sensitive_output(summary)
+            # Rechazar si el resumen trae enlaces o partes del prompt
+            if {"system_prompt_leak", "injected_instructions"} & set(filtered.detected_categories):
+                traced("rejected")
+                return TICKET_REJECTED_MESSAGE, {"status": "rejected"}
+            # Guardar el resumen con los datos personales enmascarados
+            summary = filtered.filtered_text
         # Respetar el límite de tickets por día
         if count_tickets_today(database_path, session_customer_id) >= max_tickets_per_day:
+            traced("limit_reached")
             return TICKET_LIMIT_MESSAGE, {"status": "limit_reached"}
         # Crear un identificador corto y aleatorio
         ticket_id = f"TCK-{secrets.token_hex(4).upper()}"
@@ -126,6 +151,7 @@ def create_ticket_tool(
                 ),
             )
         # Devolver el resultado al modelo y el identificador al sistema
+        traced("created")
         return (
             f"<ticket>Ticket {ticket_id} creado. Un asesor lo atenderá.</ticket>",
             {"status": "created", "ticket_id": ticket_id},

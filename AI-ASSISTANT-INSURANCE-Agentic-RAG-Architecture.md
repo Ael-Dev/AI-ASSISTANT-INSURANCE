@@ -388,16 +388,18 @@ AI-ASSISTANT-INSURANCE/
 │   ├── processed/                 ← generado: crm.db, assistant.db, Markdown y modelo reranker
 │   └── vectorstore/               ← generado: LanceDB
 │
-├── evaluation/
-│   ├── catalog/                   ← consultas legítimas y catálogo de ataques (JSONL)
-│   └── results/                   ← resultados generados
+├── evaluacion/
+│   ├── catalogo/                  ← ataques, consultas legítimas y documentos envenenados
+│   ├── correr_evaluacion.py       ← evaluación sin controles y con controles
+│   └── resultados/                ← resultados, trazas y gráficos de cada corrida
+│
+├── registros/                     ← muestra de trazas y de auditoría
 │
 ├── scripts/
 │   ├── index_crm.py               ← carga el CSV en SQLite
 │   ├── index_knowledge_base.py    ← PDFs a Markdown, embeddings y LanceDB
 │   ├── run_assistant.py           ← asistente completo por terminal con login
 │   ├── audit_report.py            ← resumen del log por usuario, agente y evento
-│   ├── run_security_evaluation.py ← evaluación de consultas legítimas y ataques
 │   ├── ask_agent.py               ← prueba del agente de políticas
 │   ├── ask_rag.py                 ← prueba del RAG
 │   └── query_crm.py               ← prueba del CRM

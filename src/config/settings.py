@@ -135,6 +135,10 @@ class Settings(BaseSettings):
     memory_max_message_characters: int = Field(default=1000, gt=0)
     # Archivo local donde se registran los eventos de seguridad
     audit_log_path: Path = Path("logs/security_audit.log")
+    # Interruptor de todos los controles. False solo para medir la línea base sin defensas
+    security_controls: bool = True
+    # Archivo local con la traza completa de cada consulta: pregunta, documentos, tools y respuesta
+    trace_log_path: Path = Path("logs/trazas.jsonl")
 
     # Usuarios y tickets
     # Usuario por defecto para probar el asistente en local

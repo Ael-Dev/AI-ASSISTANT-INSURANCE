@@ -135,7 +135,7 @@ El asistente completo es un grafo de LangGraph que aplica defensa en profundidad
 
 La memoria recuerda las últimas 3 conversaciones. En la etapa 5 pasó a guardarse por cliente, para recordarlo entre sesiones. Se usa para entender preguntas de seguimiento como "¿y si es en una rotonda?". Antes de guardarse, cada texto se revisa y se recorta, y el prompt indica que es contexto y no instrucciones.
 
-Cada control está mapeado a STRIDE, MAESTRO y OWASP en [Controles](controles.md). La explicación sin tecnicismos está en [La seguridad en palabras simples](seguridad-en-simple.md).
+Cada control está mapeado a STRIDE, MAESTRO y OWASP en [Controles](controles.md).
 
 ## Etapa 4 Integración
 
@@ -144,8 +144,8 @@ En esta etapa se unieron todas las piezas en un asistente que se usa desde la te
 | Pieza | Qué hace |
 |---|---|
 | scripts/run_assistant.py | Conversación por terminal con el asistente completo |
-| scripts/run_security_evaluation.py | Corre las consultas legítimas y el catálogo de ataques contra el asistente completo |
-| evaluation/catalog | Casos de prueba en JSONL con su categoría STRIDE, MAESTRO y OWASP |
+| evaluacion/correr_evaluacion.py | Corre las consultas legítimas y el catálogo de ataques sin controles y con controles |
+| evaluacion/catalogo | Casos de prueba en JSONL con su categoría STRIDE, MAESTRO y OWASP |
 
 Cada respuesta muestra la intención con la que se enrutó, si pasó a revisión humana, si alguna capa la bloqueó y las fuentes verificadas.
 
@@ -155,7 +155,7 @@ Cómo probarlo:
 
 ```bash
 uv run python scripts/run_assistant.py
-uv run python scripts/run_security_evaluation.py
+uv run python evaluacion/correr_evaluacion.py
 ```
 
 El resultado de la evaluación está en [Evaluación](evaluacion.md).

@@ -11,12 +11,11 @@ Bienvenido a la documentación del proyecto **AI Assistant Insurance**, un asist
 | 1 | [Ficha del proyecto](ficha.md) | Datos del equipo, objetivo, alcance y cronograma |
 | 2 | [Arquitectura](arquitectura.md) | Diagrama Mermaid del sistema completo |
 | 3 | [Modelo de amenazas](modelo-de-amenazas.md) | Identificación y análisis de amenazas |
-| 4 | [Priorización de controles](priorizacion.md) | Matriz de riesgo y prioridad |
+| 4 | [Priorización](priorizacion.md) | Las cinco amenazas prioritarias y su justificación |
 | 5 | [Controles implementados](controles.md) | 21 controles mapeados a STRIDE, MAESTRO y OWASP, con sus técnicas y librerías |
-| 6 | [Evaluación del sistema](evaluacion.md) | Métricas, datasets y resultados |
+| 6 | [Evaluación del sistema](evaluacion.md) | Ataques sin control y con control, resultados medidos y riesgo residual |
 | 7 | [Marco regulatorio](regulatorio.md) | Normativa aplicable al sector seguros y AI |
-| 8 | [La seguridad en palabras simples](seguridad-en-simple.md) | Cómo protegemos al asistente, explicado sin tecnicismos |
-| 9 | [Uso local](uso-local.md) | Cómo levantarlo y probarlo en la consola o con la API |
+| 8 | [Uso local](uso-local.md) | Cómo levantarlo y probarlo en la consola o con la API |
 
 ---
 

@@ -97,7 +97,8 @@ uv run uvicorn src.api.main:app --host 127.0.0.1 --port 8000
 
 # 5. Pruebas y evaluación
 uv run pytest
-uv run python scripts/run_security_evaluation.py
+uv run python evaluacion/correr_evaluacion.py            # sin controles y con controles
+uv run python evaluacion/correr_evaluacion.py --limite 2 # demo corta
 
 # 6. Revisar quién hizo qué
 uv run python scripts/audit_report.py
@@ -165,8 +166,9 @@ src/storage/    ← base SQLite del asistente: usuarios, tickets y memoria
 src/prompts/    ← prompts XML separados del código
 src/schemas/    ← esquemas Pydantic
 src/config/     ← configuración y fábrica de modelos
-scripts/        ← ingesta, consola, evaluación, reporte de auditoría y pruebas por partes
-evaluation/     ← catálogos de consultas legítimas y de ataques
+scripts/        ← ingesta, consola, reporte de auditoría y pruebas por partes
+evaluacion/     ← catálogos de ataques, script de evaluación y resultados de cada corrida
+registros/      ← muestra de trazas y de auditoría de la evaluación
 tests/          ← pruebas automáticas
 docs/           ← documentación publicada con MkDocs
 ```
@@ -195,6 +197,8 @@ Los modelos se cambian solo con variables. Proveedores: `ollama`, `openrouter`, 
 | `LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS` | Intentos de login permitidos |
 | `MAX_TICKETS_PER_DAY` | Tickets que un cliente puede crear por día |
 | `AUDIT_LOG_PATH` | Archivo de auditoría |
+| `TRACE_LOG_PATH` | Archivo con la traza completa de cada consulta |
+| `SECURITY_CONTROLS` | Interruptor de los controles. La API no arranca si está en false |
 | `API_HOST`, `API_PORT` | Dirección de la API. Solo local por defecto |
 
 ---
@@ -230,8 +234,6 @@ Piensa en el asistente como un empleado nuevo que atiende por chat: sabe leer lo
 - Antes de responder ocultamos correos, teléfonos y números de cliente, y bloqueamos enlaces extraños.
 - Te recuerda aunque vuelvas otro día, y revisa lo que guarda para que nadie le deje una trampa.
 - Queda registro de quién hizo qué y qué ayudante actuó, sin guardar lo que escribiste.
-
-La versión completa está en [docs/seguridad-en-simple.md](docs/seguridad-en-simple.md).
 
 ---
 

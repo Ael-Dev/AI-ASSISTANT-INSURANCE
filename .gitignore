@@ -22,13 +22,10 @@ data/vectorstore/
 
 # Logs
 logs/*.log
+logs/*.jsonl
 
 # Datos procesados generados
 data/processed/
-
-# Resultados de evaluación (versionar solo los finales)
-evaluation/results/*.json
-evaluation/results/*.png
 
 # Jupyter
 .ipynb_checkpoints/

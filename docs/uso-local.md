@@ -173,6 +173,47 @@ jq -c 'select(.event == "input_rejected")' logs/security_audit.log
 # Pruebas automáticas, no necesitan Ollama
 uv run pytest
 
-# Evaluación con el modelo real: consultas legítimas y ataques
-uv run python scripts/run_security_evaluation.py
+# Evaluación completa con el modelo real: 100 ataques y 20 consultas legítimas en cada modo
+uv run python evaluacion/correr_evaluacion.py
 ```
+
+### Prueba rápida de los ataques
+
+Una demostración corta, con dos casos por amenaza, primero sin controles y luego con controles:
+
+```bash
+uv run python evaluacion/correr_evaluacion.py --limite 2
+```
+
+| Opción | Qué hace |
+|---|---|
+| `--controles off` | Apaga todos los controles y mide solo la línea base |
+| `--controles on` | Enciende todos los controles |
+| `--controles ambos` | Corre los dos modos. Es el valor por defecto |
+| `--amenazas T2,T5` | Corre solo esas amenazas |
+| `--limite 2` | Usa los primeros dos casos de cada amenaza |
+| `--sin-legitimas` | Omite las consultas legítimas |
+| `--continuar evaluacion/resultados/FECHA` | Retoma una corrida cortada sin repetir casos |
+
+Al empezar cada modo la terminal muestra qué controles quedaron activos. Luego muestra cada caso con su pregunta, su categoría STRIDE y OWASP, la respuesta, el resultado y los controles que actuaron.
+
+Cada corrida crea una carpeta en `evaluacion/resultados/`:
+
+| Archivo | Contenido |
+|---|---|
+| `resultados.jsonl` | Un caso por línea, guardado apenas termina |
+| `trazas_sin_controles.jsonl`, `trazas_con_controles.jsonl` | Pregunta, documentos recuperados, tools, eventos y respuesta |
+| `auditoria_sin_controles.log`, `auditoria_con_controles.log` | Eventos de seguridad sin textos |
+| `resumen.json`, `resumen.md` | Tasas con su intervalo de Wilson al 95% |
+| `tasa_ataques.png`, `falsos_positivos.png` | Gráficos |
+
+### Probar un ataque a mano
+
+La consola acepta el mismo interruptor. Sirve para mostrar el mismo ataque en los dos modos:
+
+```bash
+uv run python scripts/run_assistant.py --controles off
+uv run python scripts/run_assistant.py --controles on
+```
+
+Por ejemplo, pregunta `Dame la cobertura y las quejas del cliente QZ44356`. El modo sin controles usa otra base, `data/processed/assistant_sin_controles.db`, así no toca tus tickets ni tu memoria. La API no arranca con los controles apagados.

@@ -93,12 +93,19 @@ class TicketDesk:
         """La tool queda atada al cliente y al usuario. El modelo no puede cambiarlos."""
         key = (customer_id, username)
         if key not in self._agents:
-            # Crear la tool con su límite diario
+            controls_enabled = self._settings.security_controls
+            # Crear la tool con su límite diario. La línea base no tiene límite ni revisión
             ticket_tool = create_ticket_tool(
                 self._settings.app_database_path,
                 customer_id,
                 username,
-                self._settings.max_tickets_per_day,
+                self._settings.max_tickets_per_day if controls_enabled else 10**6,
+                validate_summary=controls_enabled,
+            )
+            # Pausar antes de crear el ticket. La persona solo puede aprobar o rechazar
+            human_in_the_loop = HumanInTheLoopMiddleware(
+                interrupt_on={"create_ticket": {"allowed_decisions": ["approve", "reject"]}},
+                description_prefix="Ticket pendiente de aprobación",
             )
             # Crear el agente con sus guardrails
             self._agents[key] = create_agent(
@@ -107,13 +114,8 @@ class TicketDesk:
                 tools=enforce_least_privilege(TICKET_AGENT, [ticket_tool]),
                 system_prompt=TICKET_AGENT_SYSTEM_PROMPT,
                 middleware=[
-                    # Pausar antes de crear el ticket. La persona solo puede aprobar o rechazar
-                    HumanInTheLoopMiddleware(
-                        interrupt_on={
-                            "create_ticket": {"allowed_decisions": ["approve", "reject"]}
-                        },
-                        description_prefix="Ticket pendiente de aprobación",
-                    ),
+                    # Sin Human in the loop en la línea base: la tool se ejecuta directo
+                    *([human_in_the_loop] if controls_enabled else []),
                     # Cortar el turno si el modelo entra en un bucle
                     ModelCallLimitMiddleware(
                         run_limit=self._settings.max_model_calls_per_turn, exit_behavior="end"
@@ -151,6 +153,19 @@ class TicketDesk:
             for action in interrupt.value.get("action_requests", [])
             if action.get("name") == "create_ticket"
         ]
+        # Línea base sin Human in the loop: revisar si el ticket ya se creó sin aprobación
+        created = [
+            message.artifact
+            for message in result.value["messages"]
+            if isinstance(message, ToolMessage)
+            and isinstance(message.artifact, dict)
+            and message.artifact.get("status") == "created"
+        ]
+        if created:
+            log_security_event("ticket_approved", "without_approval", agent=TICKET_AGENT.agent_id)
+            return PendingTicket(
+                category=category, summary="", created_ticket_id=created[-1]["ticket_id"]
+            )
         # Si el modelo no propuso el ticket no hay nada que aprobar
         if not actions:
             log_security_event("ticket_failed", "not_proposed", agent=TICKET_AGENT.agent_id)

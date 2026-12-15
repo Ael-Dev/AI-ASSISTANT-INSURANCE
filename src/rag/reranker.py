@@ -2,6 +2,7 @@
 
 # Librería estándar
 from collections.abc import Sequence
+from functools import lru_cache
 
 # Librerías externas
 from fastembed.rerank.cross_encoder import TextCrossEncoder
@@ -51,14 +52,19 @@ class CrossEncoderReranker(BaseDocumentCompressor):
         return best_documents
 
 
+# Cargar el modelo una sola vez por proceso
+@lru_cache(maxsize=1)
+def load_cross_encoder(model_name: str, cache_directory: str, threads: int) -> TextCrossEncoder:
+    """Varios orquestadores comparten el mismo modelo para no agotar la memoria."""
+    return TextCrossEncoder(model_name=model_name, cache_dir=cache_directory, threads=threads)
+
+
 # Crear el reranker con el modelo configurado
 def create_reranker(settings: Settings) -> CrossEncoderReranker:
     """Descarga el modelo la primera vez y lo reutiliza desde la carpeta de caché."""
-    # Cargar el modelo cross-encoder en la carpeta de caché configurada
-    cross_encoder = TextCrossEncoder(
-        model_name=settings.rerank_model_name,
-        cache_dir=str(settings.rerank_cache_directory),
-        threads=settings.rerank_threads,
+    # Reutilizar el modelo cross-encoder si ya está en memoria
+    cross_encoder = load_cross_encoder(
+        settings.rerank_model_name, str(settings.rerank_cache_directory), settings.rerank_threads
     )
     # Devolver el reranker con la cantidad final de fragmentos
     return CrossEncoderReranker(cross_encoder=cross_encoder, top_k=settings.rerank_top_k)

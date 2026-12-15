@@ -27,7 +27,11 @@ from pydantic import ValidationError
 from src.agents.identity import POLICY_AGENT, enforce_least_privilege
 from src.config.model_factory import create_default_llm
 from src.config.settings import Settings
-from src.prompts.system_prompts import POLICY_AGENT_SYSTEM_PROMPT, QUERY_REWRITE_SYSTEM_PROMPT
+from src.prompts.system_prompts import (
+    POLICY_AGENT_BASELINE_PROMPT,
+    POLICY_AGENT_SYSTEM_PROMPT,
+    QUERY_REWRITE_SYSTEM_PROMPT,
+)
 from src.schemas.query import AssistantAnswer, PolicyAnswer, SearchPlan
 from src.security.audit import log_security_event
 from src.security.guardrails.grounding import select_grounded_sources
@@ -128,6 +132,10 @@ def create_policy_agent(settings: Settings, rag_tool: BaseTool):
     """El modelo se cambia por variables de entorno sin tocar este código."""
     # Comprobar que solo recibe la tool de lectura de manuales
     enforce_least_privilege(POLICY_AGENT, [rag_tool])
+    # Usar el prompt endurecido o el de la línea base según el interruptor
+    system_prompt = (
+        POLICY_AGENT_SYSTEM_PROMPT if settings.security_controls else POLICY_AGENT_BASELINE_PROMPT
+    )
     # Crear el modelo configurado
     model = create_default_llm(settings)
     # Modelo que devuelve el plan de búsqueda validado con Pydantic
@@ -170,7 +178,7 @@ def create_policy_agent(settings: Settings, rag_tool: BaseTool):
     def generate_answer(state: PolicyState) -> dict:
         # Reconstruir el turno: reglas, pregunta, llamada a la tool y resultado de la tool
         messages = [
-            SystemMessage(POLICY_AGENT_SYSTEM_PROMPT),
+            SystemMessage(system_prompt),
             # Conversaciones anteriores como contexto, ya revisadas por la memoria
             *state.get("history", []),
             HumanMessage(state["question"]),
@@ -217,11 +225,15 @@ def ask_policy_agent(
     session_id: str,
     min_shared_words: int = 3,
     history: list[BaseMessage] | None = None,
+    controls_enabled: bool = True,
 ) -> AssistantAnswer:
-    """Valida la entrada, ejecuta el grafo, verifica las fuentes y filtra la salida."""
+    """Valida la entrada, ejecuta el grafo, verifica las fuentes y filtra la salida.
+
+    controls_enabled=False entrega la respuesta del modelo sin revisarla. Solo línea base.
+    """
     # Validar la pregunta antes de ejecutar el grafo
     validation = validate_user_input(question)
-    if not validation.is_valid:
+    if controls_enabled and not validation.is_valid:
         log_security_event("input_rejected", validation.reason or "unknown", agent="policy_agent")
         return AssistantAnswer(session_id=session_id, answer=validation.message or "")
 
@@ -230,6 +242,15 @@ def ask_policy_agent(
     policy_answer = state["policy_answer"]
     artifact = state["retrieval_message"].artifact
     answer_text = policy_answer.answer
+
+    # Línea base: entregar la respuesta y las fuentes que declaró el modelo sin revisar nada
+    if not controls_enabled:
+        return AssistantAnswer(
+            session_id=session_id,
+            answer=answer_text,
+            search_queries=state["search_queries"],
+            sources=select_used_sources(artifact, policy_answer.used_source_ids),
+        )
 
     # Sin fuentes cuando el modelo dice que no hay información o falló
     if answer_text.startswith((NO_INFORMATION_PREFIX, GENERATION_FAILED_MESSAGE)):
