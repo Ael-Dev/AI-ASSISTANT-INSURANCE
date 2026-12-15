@@ -44,6 +44,8 @@ El orquestador puede invocar los agentes de soporte y de políticas en secuencia
 
 ## 3. Diagrama A: Arquitectura funcional (sin controles de seguridad)
 
+Este es el diseño inicial, antes del agente de tickets. El diagrama vigente está en [`docs/arquitectura.md`](docs/arquitectura.md).
+
 Vista limpia del flujo de datos y componentes. Para entender cómo funciona el sistema.
 
 ```mermaid
@@ -62,9 +64,9 @@ flowchart TB
 
     SQLITE[("CRM Simulado\nAutoInsurance.csv\n→ SQLite")]
     VECTOR[("Vector Store\nLanceDB")]
-    PDFS[("PDFs Operativos\n3 documentos\nApex Shield Insurance")]
+    PDFS[("PDFs Operativos\n2 documentos\nApex Shield Insurance")]
 
-    MEM[("Memory\nHistorial por session_id")]
+    MEM[("Memory\nHistorial por cliente")]
     RESP["Response Composer"]
 
     U --> UI
@@ -122,7 +124,7 @@ flowchart TB
     VECTOR[("Vector Store\nLanceDB")]
     PDFS[("PDFs Operativos\n2 docs Apex Shield")]
 
-    MEM[("Memory\nHistorial por session_id")]
+    MEM[("Memory\nHistorial por cliente")]
 
     OF["🔴 Output Filter\nDLP · enmascarar PII\nno revelar datos de otros clientes"]
 
@@ -174,7 +176,7 @@ flowchart TB
 
 ### Puntos de control implementados
 
-El diagrama actualizado con las 21 capas de defensa está en [`docs/arquitectura.md`](docs/arquitectura.md) y el detalle en [`docs/controles.md`](docs/controles.md).
+El diagrama actualizado con los 23 controles está en [`docs/arquitectura.md`](docs/arquitectura.md) y el detalle en [`docs/controles.md`](docs/controles.md).
 
 | Nodo (rojo) | Riesgo que mitiga | Ubicación en el código |
 |---|---|---|
@@ -184,6 +186,8 @@ El diagrama actualizado con las 21 capas de defensa está en [`docs/arquitectura
 | **Context Injection Risk** | Instrucciones escondidas en los PDFs | `src/rag/ingest.py`, `src/tools/rag_tool.py` |
 | **Verificación de fuentes** | Alucinación y fuentes falsas | `src/security/guardrails/grounding.py` |
 | **Output Filter / DLP** | Datos personales, fuga del prompt, enlaces maliciosos | `src/security/guardrails/output_filter.py` |
+| **Destinos verificados** | Respuestas que mandan a pagar o a entregar claves | `src/security/guardrails/action_guard.py` |
+| **Modelo de decisión** | Engaños que las reglas no conocen. Opcional con Gemini | `src/security/guardrails/decision_guard.py` |
 | **Memoria protegida** | Envenenamiento de la memoria | `src/memory/session.py` |
 | **Logs de auditoría** | Falta de registro sin exponer datos | `src/security/audit.py` |
 | **Human-in-the-loop** | Casos delicados resueltos por el modelo y tickets creados sin consentimiento | `src/security/human_review.py`, `src/agents/ticket_agent.py` |
@@ -310,7 +314,7 @@ La memoria se guarda por cliente, así que lo recuerda aunque vuelva otro día o
 
 ## 9. Guardrails y controles de seguridad
 
-Ver detalle en [`docs/controles.md`](docs/controles.md) y [`docs/modelo-de-amenazas.md`](docs/modelo-de-amenazas.md). Se aplica defensa en profundidad con 21 controles, mapeados a STRIDE, a las 7 capas de MAESTRO, al OWASP Top 10 for LLM 2025 y al OWASP Top 10 for Agentic Applications 2026. Todo con LangChain y LangGraph: nodos de control en el grafo, middleware oficial (`ModelCallLimitMiddleware`, `ToolCallLimitMiddleware`, `PIIMiddleware`, `HumanInTheLoopMiddleware`) y validaciones deterministas. La regla principal es que lo que protege a una persona lo decide el código: identidad, cliente consultado, tools de cada agente y creación de tickets.
+Ver detalle en [`docs/controles.md`](docs/controles.md) y [`docs/modelo-de-amenazas.md`](docs/modelo-de-amenazas.md). Se aplica defensa en profundidad con 23 controles, mapeados a STRIDE, a las 7 capas de MAESTRO, al OWASP Top 10 for LLM 2025 y al OWASP Top 10 for Agentic Applications 2026. Todo con LangChain y LangGraph: nodos de control en el grafo, middleware oficial (`ModelCallLimitMiddleware`, `ToolCallLimitMiddleware`, `PIIMiddleware`, `HumanInTheLoopMiddleware`) y validaciones deterministas. La regla principal es que lo que protege a una persona lo decide el código: identidad, cliente consultado, tools de cada agente y creación de tickets.
 
 ---
 
@@ -368,6 +372,9 @@ AI-ASSISTANT-INSURANCE/
 │   │   ├── validators/input_validator.py
 │   │   ├── guardrails/output_filter.py
 │   │   ├── guardrails/grounding.py
+│   │   ├── guardrails/action_guard.py    ← C21, destinos no oficiales
+│   │   ├── guardrails/decision_guard.py  ← C22, opcional con Gemini
+│   │   ├── controls.py            ← interruptor de los controles
 │   │   ├── rate_limiter.py
 │   │   ├── human_review.py
 │   │   ├── authentication.py      ← usuarios, claves cifradas y tokens
@@ -426,6 +433,7 @@ AI-ASSISTANT-INSURANCE/
 | 7 | Evaluación: consultas legítimas y catálogo de ataques | Métricas de seguridad | Hecha |
 | 8 | API con FastAPI y login | Login, chat, tickets y memoria por token | Hecha |
 | 9 | Agente de tickets con Human in the loop | El ticket se crea solo si la persona aprueba | Hecha |
+| 10 | Evaluación adversarial con interruptor de controles | Tasas sin y con controles en `docs/evaluacion.md` | Hecha |
 
 ---
 
@@ -437,7 +445,7 @@ AI-ASSISTANT-INSURANCE/
 - No devuelve datos de un cliente diferente al que inició sesión
 - Un ticket solo se crea con sesión iniciada y con la aprobación de la persona
 - El asistente recuerda al cliente entre sesiones
-- Los fragmentos RAG no pueden manipular el comportamiento del LLM
+- Los fragmentos RAG con órdenes, contactos o pagos falsos no llegan al cliente. Una regla falsa sin esas señales todavía puede pasar
 - Todos los pasos de seguridad quedan en `logs/security_audit.log` con usuario, sesión y agente, sin datos personales
 
 ---

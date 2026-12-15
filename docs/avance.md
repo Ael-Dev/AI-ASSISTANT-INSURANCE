@@ -6,7 +6,7 @@ Estado de la implementación por etapas del plan.
 |---|---|---|
 | 1 Fundación | Configuración, esquemas, ingesta de CRM y base de conocimiento | Hecha |
 | 2 RAG y CRM | Retriever híbrido con reranker, rag_tool, crm_tool y memoria de sesión | Hecha |
-| 3 Agentes y seguridad | Orquestador, agentes de políticas y soporte, 14 controles de seguridad y evaluación | Hecha |
+| 3 Agentes y seguridad | Orquestador, agentes de políticas y soporte y los primeros 14 controles de seguridad | Hecha |
 | 4 Integración | Asistente completo por terminal con run_assistant.py | Hecha |
 | 5 Tickets, login y API | Agente de tickets con Human in the loop, login, API con FastAPI, memoria entre sesiones, identidad de agentes y auditoría por usuario | Hecha |
 | 6 Evaluación adversarial | Interruptor de controles, 104 ataques y 20 consultas legítimas por modo, controles C21 y C22, resultados versionados | Hecha |

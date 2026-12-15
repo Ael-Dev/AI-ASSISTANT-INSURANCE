@@ -2,6 +2,8 @@
 
 Bienvenido a la documentación del proyecto **AI Assistant Insurance**, un asistente inteligente para el sector seguros construido sobre arquitectura **Agentic RAG** con LangChain y LangGraph.
 
+Es una demo académica que corre en local con datos sintéticos o públicos. No es un producto listo para clientes reales.
+
 ---
 
 ## Recorrido de la sustentación
@@ -25,13 +27,13 @@ Los controles bajaron el éxito de los ataques en cuatro de las cinco amenazas. 
 
 | # | Documento | Descripción |
 |---|---|---|
-| 1 | [Ficha del proyecto](ficha.md) | Datos del equipo, objetivo, alcance y cronograma |
+| 1 | [Ficha del sistema](ficha.md) | Para qué sirve, componentes, datos, usuarios y permisos |
 | 2 | [Arquitectura](arquitectura.md) | Diagrama Mermaid del sistema completo |
 | 3 | [Modelo de amenazas](modelo-de-amenazas.md) | Identificación y análisis de amenazas |
 | 4 | [Priorización](priorizacion.md) | Las cinco amenazas prioritarias y su justificación |
 | 5 | [Controles implementados](controles.md) | 23 controles mapeados a STRIDE, MAESTRO y OWASP, con sus técnicas y librerías |
 | 6 | [Evaluación del sistema](evaluacion.md) | Ataques sin control y con control, resultados medidos y riesgo residual |
-| 7 | [Marco regulatorio](regulatorio.md) | Normativa aplicable al sector seguros y AI |
+| 7 | [Clasificación regulatoria](regulatorio.md) | Nivel de riesgo en Perú y en la Unión Europea, y dónde divergen |
 | 8 | [Uso local](uso-local.md) | Cómo levantarlo y probarlo en la consola o con la API |
 
 ---
