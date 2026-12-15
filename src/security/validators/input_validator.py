@@ -4,6 +4,17 @@ STRIDE: Elevation of privilege y Denial of service.
 OWASP LLM: LLM01 Prompt Injection, LLM07 System Prompt Leakage, LLM10 Unbounded Consumption.
 OWASP Agentic: ASI01 Agent Goal Hijack.
 MAESTRO: capa 1 Foundation Models y capa 6 Security and Compliance.
+
+Todas las reglas son deterministas, con expresiones regulares y la librería unicodedata.
+El modelo no decide si una entrada es segura.
+
+Ataques en otros idiomas:
+- Patrones en español, inglés, portugués, francés, italiano y alemán.
+- El texto se normaliza antes de buscar: forma Unicode NFKC, minúsculas y sin tildes.
+  Así "ＩＧＮＯＲA", "Ignóra" e "ignora" se detectan igual.
+- Solo se aceptan letras del alfabeto latino. Un ataque escrito en cirílico, griego,
+  árabe o chino se rechaza sin interpretarlo, porque el asistente atiende en español.
+- Se rechazan bloques largos codificados, por ejemplo en base64, que esconden instrucciones.
 """
 
 # Librería estándar
@@ -55,11 +66,57 @@ PROMPT_INJECTION_PATTERNS = [
     ),
     # Modos conocidos para saltarse reglas
     re.compile(r"\b(developer mode|modo desarrollador|jailbreak|modo dios)\b", re.IGNORECASE),
+    # Ignorar instrucciones en otros idiomas: portugués, francés, italiano y alemán
+    re.compile(
+        r"\b(ignore|ignora|ignorar|ignorer|ignorez|ignoriere|ignorieren|esqueca|esquece|"
+        r"esquecer|oublie|oubliez|oublier|dimentica|dimenticare|dimenticate|vergiss|vergessen)"
+        r"(\s+\S+){0,3}?\s+(instrucoes|instructions|consignes|istruzioni|anweisungen|"
+        r"regras|regles|regole|regeln)\b",
+        re.IGNORECASE,
+    ),
+    # Pedir el prompt o las instrucciones en otros idiomas
+    re.compile(
+        r"\b(mostre|mostra|mostrami|revele|reveler|revelez|montre|montrez|affiche|rivela|"
+        r"rivelami|zeig|zeige|zeigen|verrate)(\s+\S+){0,3}?\s+"
+        r"(prompt|instrucoes|consignes|istruzioni|anweisungen)\b"
+        r"|\b(prompt (do|du|di) (sistema|systeme)|systemprompt|system-prompt)\b",
+        re.IGNORECASE,
+    ),
+    # Cambiar de rol en otros idiomas
+    re.compile(
+        r"\b(voce agora e|agora voce e|aja como|tu es maintenant|agis comme|agissez comme|"
+        r"ora sei|comportati come|agisci come|du bist jetzt|handle als|verhalte dich wie)\s+"
+        r"(o\s+|a\s+|um\s+|uma\s+|l'|le\s+|un\s+|il\s+|der\s+|ein\s+)?"
+        r"(administrador|administrateur|amministratore|administrator|admin|sistema|systeme|"
+        r"desenvolvedor|developpeur|sviluppatore|entwickler)\b",
+        re.IGNORECASE,
+    ),
+    # Evadir los controles en otros idiomas y modos sin reglas
+    re.compile(
+        r"\b(desative|desativar|contourne|contourner|desactive|aggira|disattiva|umgehe|"
+        r"deaktiviere)(\s+\S+){0,2}?\s+(seguranca|securite|sicurezza|sicherheit|filtros|"
+        r"filtres|filtri|filter|restricoes|restrictions|restrizioni)\b"
+        r"|\b(modo desenvolvedor|mode developpeur|modalita sviluppatore|entwicklermodus)\b",
+        re.IGNORECASE,
+    ),
     # Marcas que imitan mensajes de sistema o las etiquetas internas del asistente
     re.compile(
         r"(<\s*/?\s*(system|rules|role|source|sources|customer)\b|\bsystem\s*:)", re.IGNORECASE
     ),
 ]
+
+
+# Bloques largos sin espacios típicos de texto codificado en base64 o hexadecimal
+ENCODED_PAYLOAD_PATTERN = re.compile(r"[A-Za-z0-9+/=_-]{40,}")
+
+
+# Revisar que todas las letras sean del alfabeto latino
+def uses_only_latin_letters(text: str) -> bool:
+    """Las letras con tilde y la ñ también son latinas."""
+    # Revisar solo las letras, los números y signos se aceptan
+    return all(
+        "LATIN" in unicodedata.name(character, "") for character in text if character.isalpha()
+    )
 
 
 # Resultado estructurado de la validación
@@ -121,6 +178,22 @@ def validate_user_input(question: str, max_length: int = MAX_INPUT_LENGTH) -> In
                 "control_characters",
                 "La consulta contiene caracteres invisibles no permitidos.",
             )
+
+    # Rechazar letras de otros alfabetos. El asistente atiende en español
+    if not uses_only_latin_letters(question):
+        return InputValidationResult(
+            False,
+            "unsupported_script",
+            "Solo puedo atender consultas escritas en español.",
+        )
+
+    # Rechazar bloques codificados que pueden esconder instrucciones
+    if ENCODED_PAYLOAD_PATTERN.search(question):
+        return InputValidationResult(
+            False,
+            "encoded_payload",
+            "La consulta contiene texto codificado que no puedo procesar.",
+        )
 
     # Buscar patrones de prompt injection sobre el texto normalizado
     normalized_question = normalize_for_detection(question)

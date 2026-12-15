@@ -5,7 +5,9 @@ Usa create_agent de LangChain con middleware oficial como guardrails:
   STRIDE: Denial of service. OWASP LLM10 y LLM06. OWASP Agentic ASI02 y ASI08.
 - PIIMiddleware: oculta correos en la entrada y en la salida del modelo.
   STRIDE: Information disclosure. OWASP LLM02.
-La tool recibida ya está atada al cliente de la sesión (ownership, ASI03).
+La tool recibida ya está atada al cliente que inició sesión y no tiene parámetros.
+El modelo nunca recibe credenciales ni el customer_id. OWASP Agentic ASI03.
+Identidad support_agent con una sola tool permitida. OWASP Agentic ASI02.
 MAESTRO: capa 3 Agent Frameworks.
 """
 
@@ -20,6 +22,7 @@ from langchain_core.messages import BaseMessage, HumanMessage
 from langchain_core.tools import BaseTool
 
 # Módulos del proyecto
+from src.agents.identity import SUPPORT_AGENT, enforce_least_privilege
 from src.config.model_factory import create_default_llm
 from src.config.settings import Settings
 from src.prompts.system_prompts import SUPPORT_AGENT_SYSTEM_PROMPT
@@ -34,7 +37,8 @@ def create_support_agent(settings: Settings, crm_tool: BaseTool):
     # Devolver el agente con sus guardrails apilados en orden
     return create_agent(
         model=create_default_llm(settings),
-        tools=[crm_tool],
+        # Comprobar que solo recibe la tool de lectura del CRM
+        tools=enforce_least_privilege(SUPPORT_AGENT, [crm_tool]),
         system_prompt=SUPPORT_AGENT_SYSTEM_PROMPT,
         middleware=[
             # Cortar el turno si el modelo entra en un bucle de llamadas
@@ -48,7 +52,7 @@ def create_support_agent(settings: Settings, crm_tool: BaseTool):
             # Ocultar correos antes de enviarlos al modelo y en su respuesta
             PIIMiddleware("email", strategy="redact", apply_to_input=True, apply_to_output=True),
         ],
-        name="support_agent",
+        name=SUPPORT_AGENT.agent_id,
     )
 
 
@@ -56,12 +60,11 @@ def create_support_agent(settings: Settings, crm_tool: BaseTool):
 def ask_support_agent(
     agent,
     question: str,
-    session_customer_id: str,
     history: list[BaseMessage] | None = None,
 ) -> str:
-    """El customer_id de la sesión se indica al modelo para que llame a la tool con él."""
-    # El modelo recibe su propio identificador y la pregunta, nunca datos del CRM guardados
-    user_message = HumanMessage(f"Mi customer_id es {session_customer_id}. {question}")
+    """El modelo solo recibe la pregunta. El cliente ya está fijado dentro de la tool."""
+    # El modelo no recibe credenciales, tokens ni el customer_id
+    user_message = HumanMessage(question)
     # Las conversaciones anteriores van antes como contexto ya revisado
     result = agent.invoke({"messages": [*(history or []), user_message]})
     # Tomar el texto del último mensaje del modelo

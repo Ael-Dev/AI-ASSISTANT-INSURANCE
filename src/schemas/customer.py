@@ -8,8 +8,10 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 # Formato del identificador, ej: BU79786. El dataset incluye algunos con minúscula como No36572
-# Texto con dos letras y cinco dígitos
-CustomerIdentifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z]{2}\d{5}$")]
+# Patrón de dos letras y cinco dígitos
+CUSTOMER_ID_PATTERN = r"^[A-Za-z]{2}\d{5}$"
+# Texto que cumple el patrón
+CustomerIdentifier = Annotated[str, StringConstraints(pattern=CUSTOMER_ID_PATTERN)]
 
 
 # Un cliente del CSV

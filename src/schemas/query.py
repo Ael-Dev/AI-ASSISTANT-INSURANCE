@@ -42,10 +42,20 @@ class PolicyAnswer(BaseModel):
 
 # Intención de la pregunta según el clasificador del orquestador
 class IntentDecision(BaseModel):
-    """support: datos propios. policy: manuales. both: ambos. out_of_scope: otro tema."""
+    """support: datos propios. policy: manuales. both: ambos. ticket: caso para un asesor."""
 
     # Una sola intención entre las permitidas
-    intent: Literal["support", "policy", "both", "out_of_scope"]
+    intent: Literal["support", "policy", "both", "ticket", "out_of_scope"]
+
+
+# Ticket preparado por el agente que espera la aprobación de la persona
+class PendingTicket(BaseModel):
+    """Lo que la persona ve antes de aprobar o rechazar el ticket."""
+
+    # Tipo de caso
+    category: str
+    # Resumen que se guardará en el ticket
+    summary: str
 
 
 # Respuesta que devuelve el asistente
@@ -66,3 +76,5 @@ class AssistantAnswer(BaseModel):
     human_review: bool = False
     # Motivo técnico si la petición fue bloqueada por una capa de seguridad
     blocked_reason: str | None = None
+    # Ticket que espera la aprobación de la persona
+    pending_ticket: PendingTicket | None = None

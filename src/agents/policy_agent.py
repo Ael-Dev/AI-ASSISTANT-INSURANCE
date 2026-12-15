@@ -24,6 +24,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
 # Módulos del proyecto
+from src.agents.identity import POLICY_AGENT, enforce_least_privilege
 from src.config.model_factory import create_default_llm
 from src.config.settings import Settings
 from src.prompts.system_prompts import POLICY_AGENT_SYSTEM_PROMPT, QUERY_REWRITE_SYSTEM_PROMPT
@@ -125,6 +126,8 @@ def build_follow_up_queries(state: PolicyState) -> list[str]:
 # Crear el grafo: separar, recuperar y responder
 def create_policy_agent(settings: Settings, rag_tool: BaseTool):
     """El modelo se cambia por variables de entorno sin tocar este código."""
+    # Comprobar que solo recibe la tool de lectura de manuales
+    enforce_least_privilege(POLICY_AGENT, [rag_tool])
     # Crear el modelo configurado
     model = create_default_llm(settings)
     # Modelo que devuelve el plan de búsqueda validado con Pydantic
@@ -219,7 +222,7 @@ def ask_policy_agent(
     # Validar la pregunta antes de ejecutar el grafo
     validation = validate_user_input(question)
     if not validation.is_valid:
-        log_security_event("input_rejected", validation.reason or "unknown")
+        log_security_event("input_rejected", validation.reason or "unknown", agent="policy_agent")
         return AssistantAnswer(session_id=session_id, answer=validation.message or "")
 
     # Ejecutar los tres pasos del grafo
@@ -239,13 +242,15 @@ def ask_policy_agent(
         sources = format_sources(grounded_items)
         # Abstenerse si la respuesta no se apoya en ningún fragmento
         if not sources:
-            log_security_event("ungrounded_answer", "abstained")
+            log_security_event("ungrounded_answer", "abstained", agent="policy_agent")
             answer_text = UNGROUNDED_ANSWER_MESSAGE
 
     # Enmascarar datos sensibles y bloquear fugas del prompt
     output_result = filter_sensitive_output(answer_text)
     if output_result.was_modified:
-        log_security_event("output_filtered", output_result.detected_categories[0])
+        log_security_event(
+            "output_filtered", output_result.detected_categories[0], agent="policy_agent"
+        )
 
     # Devolver la respuesta final
     return AssistantAnswer(

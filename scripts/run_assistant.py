@@ -1,20 +1,23 @@
-"""Conversar con el asistente completo desde la terminal, con todas las capas de seguridad.
+"""Conversar con el asistente desde la terminal, con login y todas las capas de seguridad.
 
-Uso: uv run python scripts/run_assistant.py BU79786
+Uso: uv run python scripts/run_assistant.py
+Pide usuario y clave. La clave no se muestra al escribirla.
 Requisitos: haber ejecutado index_crm.py e index_knowledge_base.py, y tener Ollama encendido.
 """
 
 # Librería estándar
-import sys
-import uuid
+import getpass
 
 # Módulos del proyecto
-from src.agents.orchestrator import ask_assistant, create_orchestrator
+from src.agents.orchestrator import ask_assistant
+from src.api.services import build_services
 from src.config.settings import get_settings
+from src.security.audit import audit_context, log_security_event
 
 
+# Imprimir la respuesta y cómo la trató cada capa
 def print_answer(answer) -> None:
-    """Imprimir la respuesta y cómo la trató cada capa."""
+    """Muestra la respuesta, la intención, los bloqueos y las fuentes."""
     # Imprimir la respuesta
     print(f"\nASISTENTE:\n{answer.answer}")
     # Imprimir la intención y los controles aplicados
@@ -28,24 +31,67 @@ def print_answer(answer) -> None:
             print(f"- {source}")
 
 
-def main() -> None:
-    # Leer el customer_id del cliente que conversa
-    if len(sys.argv) != 2:
-        print("Uso: uv run python scripts/run_assistant.py <customer_id>")
-        return
-    customer_id = sys.argv[1]
+# Iniciar sesión con usuario y clave
+def login(services):
+    """Devuelve el usuario autenticado o None después de fallar."""
+    # Pedir los datos. getpass oculta la clave
+    username = input("Usuario: ").strip()
+    password = getpass.getpass("Clave: ")
+    # Limitar los intentos por usuario
+    if not services.login_limiter.allow(username.lower()):
+        print("Demasiados intentos. Espera unos minutos.")
+        return None
+    # Validar la clave cifrada
+    customer_id = services.user_store.authenticate(username, password)
+    if customer_id is None:
+        with audit_context(None, None):
+            log_security_event("login_failed", "invalid_credentials")
+        print("Usuario o clave incorrectos.")
+        return None
+    # Abrir la sesión
+    _, user = services.token_store.issue(username, customer_id)
+    with audit_context(user.username, user.session_id):
+        log_security_event("login_succeeded", "ok")
+    return user
 
-    # Construir el orquestador y abrir una sesión nueva
-    orchestrator = create_orchestrator(get_settings())
-    session_id = uuid.uuid4().hex
-    print(f"Sesión iniciada para {customer_id}. Enter vacío o 'salir' para terminar.")
+
+def main() -> None:
+    # Cargar los modelos y crear el usuario por defecto si falta
+    print("Cargando el asistente...")
+    services = build_services(get_settings())
+    if services.generated_password:
+        print(
+            f"Usuario {services.settings.default_username} creado con la clave "
+            f"{services.generated_password}. Guárdala, no se volverá a mostrar."
+        )
+
+    # Pedir login hasta tres veces
+    user = None
+    for _ in range(3):
+        user = login(services)
+        if user:
+            break
+    if user is None:
+        return
+    print(f"\nHola {user.username}. Enter vacío o 'salir' para terminar.")
 
     # Conversar en bucle
     while True:
         question = input("\nTÚ: ").strip()
         if question.lower() in ("", "salir"):
             break
-        print_answer(ask_assistant(orchestrator, session_id, customer_id, question))
+        answer = ask_assistant(
+            services.orchestrator, user.session_id, user.customer_id, question, user.username
+        )
+        print_answer(answer)
+        # Pedir la aprobación de la persona si hay un ticket preparado
+        if answer.pending_ticket:
+            decision = input("\n¿Crear el ticket? (si/no): ").strip().lower()
+            with audit_context(user.username, user.session_id):
+                result = services.ticket_desk.decide(
+                    user.session_id, user.customer_id, decision in ("si", "sí", "s")
+                )
+            print(f"\nASISTENTE:\n{result.message}")
 
 
 # Correr solo si se ejecuta el archivo directamente

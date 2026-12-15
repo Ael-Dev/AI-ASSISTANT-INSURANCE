@@ -1,6 +1,13 @@
 """Tool de LangChain que el agente de soporte usa para consultar el CRM en SQLite.
 
-Control C2 (ownership): solo se consulta el customer_id de la sesión activa.
+Mínimo privilegio y decisión determinista:
+- La tool no recibe ningún parámetro. El customer_id sale del login y queda fijo al crearla.
+  El modelo no puede pedir, adivinar ni cambiar el cliente que se consulta.
+- fetch_customer vuelve a comprobar el ownership como segunda barrera.
+- La base se abre en solo lectura y la consulta usa parámetros.
+STRIDE: Spoofing e Information disclosure.
+OWASP LLM: LLM02 y LLM06. OWASP Agentic: ASI02 Tool Misuse y ASI03 Identity and Privilege Abuse.
+MAESTRO: capa 2 Data Operations y capa 3 Agent Frameworks.
 """
 
 # Librería estándar
@@ -12,8 +19,10 @@ from xml.sax.saxutils import escape
 # Librerías externas
 from langchain_core.tools import BaseTool, tool
 
-# Módulos del proyecto
 from src.schemas.customer import Customer
+
+# Módulos del proyecto
+from src.security.audit import log_security_event
 from src.tools.crm_loader import CUSTOMERS_TABLE_NAME
 
 # Logger propio de este módulo
@@ -40,6 +49,7 @@ def check_ownership(requested_customer_id: str, session_customer_id: str) -> Non
     if requested_customer_id.strip() != session_customer_id.strip():
         # No se registra el ID pedido para no guardar datos de otro cliente en los logs
         logger.warning("Acceso cruzado bloqueado en crm_tool")
+        log_security_event("access_denied", "cross_customer", agent="support_agent")
         raise UnauthorizedAccessError("Acceso denegado a datos de otro cliente")
 
 
@@ -81,16 +91,16 @@ def format_customer_as_xml(customer: dict) -> str:
 
 # Crear la tool atada al cliente de la sesión
 def create_crm_tool(database_path: Path, session_customer_id: str) -> BaseTool:
-    """La tool solo sirve para el cliente de la sesión. El modelo no puede cambiarlo."""
+    """La tool solo sirve para el cliente que inició sesión. No tiene parámetros."""
 
     # Registrar la función como tool y separar el texto para el modelo del artefacto
     @tool(response_format="content_and_artifact")
-    # Tool que el agente puede invocar
-    def get_customer_data(customer_id: str) -> tuple[str, dict]:
-        """Consulta la póliza, cobertura, quejas y reclamos del cliente de la sesión."""
-        # Intentar la consulta con el control de ownership
+    # Tool que el agente puede invocar sin argumentos
+    def get_customer_data() -> tuple[str, dict]:
+        """Consulta la póliza, cobertura, quejas y reclamos del cliente que inició sesión."""
+        # Consultar siempre el cliente de la sesión con el control de ownership
         try:
-            customer = fetch_customer(database_path, customer_id, session_customer_id)
+            customer = fetch_customer(database_path, session_customer_id, session_customer_id)
         # Si el modelo pidió otro cliente
         except UnauthorizedAccessError:
             return ACCESS_DENIED_MESSAGE, {"status": "denied"}

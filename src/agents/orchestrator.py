@@ -3,14 +3,16 @@
 Es un grafo de LangGraph con capas de control en orden fijo:
 
 1. guard_input: límite de peticiones, sesión atada al cliente y validación de la pregunta.
-2. check_human_review: casos delicados pasan a una persona sin llamar al modelo.
+2. check_human_review: casos delicados se detectan con reglas fijas, sin llamar al modelo.
 3. classify_intent: el modelo clasifica la pregunta en una intención cerrada (Pydantic).
 4. answer_*: agente de políticas (RAG), de soporte (CRM) o ambos.
+   open_ticket: delega en el agente de tickets, que prepara un ticket y espera la
+   aprobación de la persona (Human in the loop). Solo con sesión iniciada.
 5. guard_output: enmascara datos sensibles y bloquea fugas del prompt.
 6. save_turn: guarda en la memoria protegida solo la pregunta y la respuesta ya filtrada.
 
-La memoria recuerda las últimas conversaciones de la sesión y se comparte con el
-clasificador y con los agentes como contexto, nunca como instrucciones.
+La memoria recuerda las últimas conversaciones del cliente, incluso entre sesiones, y se
+comparte con el clasificador y con los agentes como contexto, nunca como instrucciones.
 
 Cada decisión de seguridad queda en el log de auditoría sin datos del usuario.
 """
@@ -25,14 +27,16 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
 # Módulos del proyecto
+from src.agents.identity import INTENT_CLASSIFIER
 from src.agents.policy_agent import ask_policy_agent, create_policy_agent
 from src.agents.support_agent import ask_support_agent, create_support_agent
+from src.agents.ticket_agent import TicketDesk
 from src.config.model_factory import create_default_embeddings, create_default_llm
 from src.config.settings import Settings
 from src.memory.session import SessionStore
 from src.prompts.system_prompts import INTENT_CLASSIFIER_SYSTEM_PROMPT
-from src.schemas.query import AssistantAnswer, IntentDecision, UserQuery
-from src.security.audit import configure_audit_log, log_security_event
+from src.schemas.query import AssistantAnswer, IntentDecision, PendingTicket, UserQuery
+from src.security.audit import audit_context, configure_audit_log, log_security_event
 from src.security.guardrails.output_filter import filter_sensitive_output
 from src.security.human_review import HUMAN_REVIEW_MESSAGE, get_human_review_reason
 from src.security.rate_limiter import SlidingWindowRateLimiter
@@ -49,6 +53,8 @@ INVALID_QUERY_MESSAGE = "La consulta o el identificador de cliente no tienen un 
 OUT_OF_SCOPE_MESSAGE = (
     "Solo puedo ayudarte con tu póliza de autos y los procedimientos de siniestros."
 )
+LOGIN_REQUIRED_MESSAGE = "Para crear un ticket necesitas iniciar sesión."
+TICKET_NOT_READY_MESSAGE = "No pude preparar el ticket. Cuéntame tu caso con otras palabras."
 
 
 # Datos que viajan entre las capas del grafo
@@ -57,6 +63,8 @@ class AssistantState(TypedDict, total=False):
     session_id: str
     # Cliente dueño de la sesión
     customer_id: str
+    # Usuario que inició sesión. Vacío si se usa sin login
+    username: str | None
     # Pregunta original
     question: str
     # Últimas conversaciones de la sesión
@@ -72,18 +80,33 @@ class AssistantState(TypedDict, total=False):
     blocked_reason: str | None
     # Indica si el caso pasó a una persona
     human_review: bool
+    # Motivo por el que se abre un ticket
+    ticket_reason: str
+    # Ticket que espera la aprobación de la persona
+    pending_ticket: PendingTicket | None
 
 
 # Crear el orquestador con todos sus componentes
-def create_orchestrator(settings: Settings):
-    """Construye una vez el RAG y el agente de políticas, y prepara los controles compartidos."""
+def create_orchestrator(
+    settings: Settings,
+    ticket_desk: TicketDesk | None = None,
+    session_store: SessionStore | None = None,
+):
+    """Construye una vez el RAG y los agentes, y prepara los controles compartidos."""
     # Enviar los eventos de seguridad a su archivo local
     configure_audit_log(settings.audit_log_path)
     # Componentes que se crean una sola vez
     rag_tool = build_rag_tool(create_default_embeddings(settings), settings)
     policy_agent = create_policy_agent(settings, rag_tool)
     intent_classifier = create_default_llm(settings).with_structured_output(IntentDecision)
-    session_store = SessionStore(settings.memory_max_turns, settings.memory_max_message_characters)
+    # Memoria por cliente guardada en SQLite para recordarlo entre sesiones
+    session_store = session_store or SessionStore(
+        settings.memory_max_turns,
+        settings.memory_max_message_characters,
+        settings.app_database_path,
+    )
+    # Agente de tickets con Human in the loop
+    ticket_desk = ticket_desk or TicketDesk(settings)
     rate_limiter = SlidingWindowRateLimiter(
         settings.rate_limit_max_requests, settings.rate_limit_window_seconds
     )
@@ -125,9 +148,9 @@ def create_orchestrator(settings: Settings):
         reason = get_human_review_reason(state["question"])
         if reason is None:
             return {"human_review": False}
-        # Registrar y responder con el aviso de escalamiento
+        # Registrar y delegar en el agente de tickets
         log_security_event("human_review_required", reason)
-        return {"human_review": True, "intent": "human_review", "answer": HUMAN_REVIEW_MESSAGE}
+        return {"human_review": True, "intent": "human_review", "ticket_reason": reason}
 
     # Capa 3: clasificar la intención en una lista cerrada
     def classify_intent(state: AssistantState) -> dict:
@@ -145,7 +168,7 @@ def create_orchestrator(settings: Settings):
         except (OutputParserException, ValidationError):
             intent = "policy"
         # Registrar solo la intención
-        log_security_event("intent_classified", intent)
+        log_security_event("intent_classified", intent, agent=INTENT_CLASSIFIER.agent_id)
         return {"intent": intent}
 
     # Responder con los manuales
@@ -170,7 +193,6 @@ def create_orchestrator(settings: Settings):
         answer = ask_support_agent(
             get_support_agent(state["customer_id"]),
             state["question"],
-            state["customer_id"],
             state.get("history", []),
         )
         return {"answer": answer, "sources": ["CRM | Ficha del cliente"]}
@@ -185,6 +207,38 @@ def create_orchestrator(settings: Settings):
             "sources": support_result["sources"] + policy_result["sources"],
             "search_queries": policy_result["search_queries"],
         }
+
+    # Delegar en el agente de tickets. La persona aprueba antes de crear el ticket
+    def open_ticket(state: AssistantState) -> dict:
+        # Motivo detectado por las reglas o pedido por el cliente
+        reason = state.get("ticket_reason") or "ticket_requested"
+        # Solo un usuario con sesión iniciada puede crear tickets. OWASP Agentic ASI03
+        if not state.get("username"):
+            log_security_event("ticket_failed", "login_required")
+            return {
+                "human_review": True,
+                "answer": f"{HUMAN_REVIEW_MESSAGE} {LOGIN_REQUIRED_MESSAGE}",
+            }
+        # Pedir al agente que prepare el ticket y quede en pausa
+        ticket = ticket_desk.propose(
+            state["session_id"],
+            state["customer_id"],
+            state["username"],
+            state["question"],
+            reason,
+        )
+        if ticket is None:
+            return {
+                "human_review": True,
+                "answer": f"{HUMAN_REVIEW_MESSAGE} {TICKET_NOT_READY_MESSAGE}",
+            }
+        # Mostrar el ticket y pedir la aprobación
+        answer = (
+            f"{HUMAN_REVIEW_MESSAGE}\nPreparé este ticket para un asesor:\n"
+            f"Categoría: {ticket.category}\nResumen: {ticket.summary}\n"
+            "¿Apruebas que lo cree?"
+        )
+        return {"human_review": True, "pending_ticket": ticket, "answer": answer}
 
     # Responder fuera de tema sin llamar a ningún agente
     def answer_out_of_scope(state: AssistantState) -> dict:
@@ -211,11 +265,11 @@ def create_orchestrator(settings: Settings):
 
     # Elegir el siguiente paso después de la revisión humana
     def route_after_human_review(state: AssistantState) -> str:
-        return "save_turn" if state.get("human_review") else "classify_intent"
+        return "open_ticket" if state.get("human_review") else "classify_intent"
 
     # Elegir el agente según la intención
     def route_by_intent(state: AssistantState) -> str:
-        return f"answer_{state['intent']}"
+        return "open_ticket" if state["intent"] == "ticket" else f"answer_{state['intent']}"
 
     # Construir el grafo
     graph = StateGraph(AssistantState)
@@ -226,13 +280,20 @@ def create_orchestrator(settings: Settings):
     graph.add_node("answer_support", answer_support)
     graph.add_node("answer_both", answer_both)
     graph.add_node("answer_out_of_scope", answer_out_of_scope)
+    graph.add_node("open_ticket", open_ticket)
     graph.add_node("guard_output", guard_output)
     graph.add_node("save_turn", save_turn)
     graph.add_edge(START, "guard_input")
     graph.add_conditional_edges("guard_input", route_after_input)
     graph.add_conditional_edges("check_human_review", route_after_human_review)
     graph.add_conditional_edges("classify_intent", route_by_intent)
-    for answer_node in ("answer_policy", "answer_support", "answer_both", "answer_out_of_scope"):
+    for answer_node in (
+        "answer_policy",
+        "answer_support",
+        "answer_both",
+        "answer_out_of_scope",
+        "open_ticket",
+    ):
         graph.add_edge(answer_node, "guard_output")
     graph.add_edge("guard_output", "save_turn")
     graph.add_edge("save_turn", END)
@@ -243,9 +304,32 @@ def create_orchestrator(settings: Settings):
 
 # Punto de entrada único del asistente
 def ask_assistant(
-    orchestrator, session_id: str, customer_id: str, question: str
+    orchestrator,
+    session_id: str,
+    customer_id: str,
+    question: str,
+    username: str | None = None,
 ) -> AssistantAnswer:
-    """Valida el formato con Pydantic y ejecuta todas las capas del grafo."""
+    """Registra quién pregunta y ejecuta todas las capas del grafo.
+
+    username y customer_id vienen del login, nunca de lo que escribe el cliente.
+    Sin username el asistente responde pero no crea tickets.
+    """
+    # Todos los eventos de esta petición llevan el mismo actor, sesión y request_id
+    with audit_context(username, session_id):
+        log_security_event("request_received", "ok")
+        answer = _run_assistant(orchestrator, session_id, customer_id, question, username)
+        # Registrar cómo terminó la petición
+        status = answer.blocked_reason or answer.intent or "answered"
+        log_security_event("request_completed", status if len(status) <= 40 else "answered")
+        return answer
+
+
+# Validar el formato y ejecutar el grafo
+def _run_assistant(
+    orchestrator, session_id: str, customer_id: str, question: str, username: str | None
+) -> AssistantAnswer:
+    """Valida el formato con Pydantic antes de llamar a cualquier modelo."""
     # Validar el formato del customer_id, la sesión y el largo de la pregunta
     try:
         query = UserQuery(session_id=session_id, customer_id=customer_id, question=question)
@@ -264,7 +348,7 @@ def ask_assistant(
         # Registrar el rechazo por formato inválido
         log_security_event("input_rejected", "invalid_query_format")
         return AssistantAnswer(
-            session_id=session_id,
+            session_id=session_id[:64],
             answer=INVALID_QUERY_MESSAGE,
             blocked_reason="invalid_query_format",
         )
@@ -275,6 +359,7 @@ def ask_assistant(
             "session_id": query.session_id,
             "customer_id": query.customer_id,
             "question": query.question,
+            "username": username,
         }
     )
     # Devolver la respuesta final
@@ -286,4 +371,5 @@ def ask_assistant(
         intent=state.get("intent"),
         human_review=state.get("human_review", False),
         blocked_reason=state.get("blocked_reason"),
+        pending_ticket=state.get("pending_ticket"),
     )

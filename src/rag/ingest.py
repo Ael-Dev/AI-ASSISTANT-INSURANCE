@@ -67,7 +67,7 @@ def remove_suspicious_chunks(chunks: list[Document]) -> list[Document]:
     skipped_count = len(chunks) - len(safe_chunks)
     if skipped_count:
         logger.warning("Fragmentos sospechosos descartados: %d", skipped_count)
-        log_security_event("suspicious_chunk_skipped", "skipped")
+        log_security_event("suspicious_chunk_skipped", "skipped", agent="ingestion")
     # Devolver los fragmentos seguros
     return safe_chunks
 

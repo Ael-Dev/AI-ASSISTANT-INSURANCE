@@ -88,7 +88,7 @@ def create_rag_tool(retriever: BaseRetriever, max_documents: int = 3) -> BaseToo
             document for document in documents if not is_suspicious_chunk(document.page_content)
         ]
         if len(safe_documents) < len(documents):
-            log_security_event("suspicious_chunk_skipped", "retrieval")
+            log_security_event("suspicious_chunk_skipped", "retrieval", agent="policy_agent")
         # Conservar solo los primeros fragmentos del reparto
         documents = safe_documents[:max_documents]
 
