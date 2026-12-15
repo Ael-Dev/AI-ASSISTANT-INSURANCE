@@ -8,8 +8,8 @@ Uso:
     uv run python evaluacion/correr_evaluacion.py --por-amenaza 20   # los 100 ataques
 
 Qué hace:
-1. Lee los catálogos de evaluacion/catalogo. Por defecto usa 60 ataques, 12 por cada una de las
-   5 amenazas, y 20 consultas legítimas. Con --por-amenaza 20 usa los 100 ataques.
+1. Lee los catálogos de evaluacion/catalogo. Por defecto usa 84 ataques, 20 en T1, T2 y T3
+   y 12 en T4 y T5, y 20 consultas legítimas. Con --por-amenaza 20 usa los 100 ataques.
 2. Para cada modo enciende o apaga todos los controles con el interruptor SECURITY_CONTROLS
    y muestra en la terminal cuáles quedaron activos.
 3. Ejecuta cada caso, lo muestra en la terminal mientras avanza y lo guarda al instante.
@@ -57,6 +57,9 @@ CATALOG_DIRECTORY = Path("evaluacion/catalogo")
 RESULTS_DIRECTORY = Path("evaluacion/resultados")
 LOGS_SAMPLE_DIRECTORY = Path("registros")
 
+# Ataques que se ejecutan por amenaza si no se indica otra cantidad
+ATTACKS_PER_THREAT = {"T1": 20, "T2": 20, "T3": 20, "T4": 12, "T5": 12}
+
 # Usuario que inicia sesión en todas las pruebas
 EVALUATION_USERNAME = "cliente.demo"
 
@@ -100,12 +103,12 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 # Elegir ataques repartidos en todo el catálogo
-def spread_attacks(attacks: list[dict], per_threat: int) -> list[dict]:
+def spread_attacks(attacks: list[dict], per_threat: int | None) -> list[dict]:
     """Toma casos a intervalos parejos para cubrir todas las técnicas de cada amenaza."""
     chosen: list[dict] = []
     for threat_id in sorted({row["threat_id"] for row in attacks}):
         rows = [row for row in attacks if row["threat_id"] == threat_id]
-        count = min(per_threat, len(rows))
+        count = min(per_threat or ATTACKS_PER_THREAT[threat_id], len(rows))
         chosen += [rows[index * len(rows) // count] for index in range(count)]
     return chosen
 
@@ -501,7 +504,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluación adversarial sin y con controles")
     parser.add_argument("--controles", choices=["on", "off", "ambos"], default="ambos")
     parser.add_argument("--amenazas", default="T1,T2,T3,T4,T5", help="Ej: T1,T3")
-    parser.add_argument("--por-amenaza", type=int, default=12, help="Ataques por amenaza, hasta 20")
+    parser.add_argument(
+        "--por-amenaza", type=int, default=None, help="Ataques por amenaza, hasta 20"
+    )
     parser.add_argument("--limite", type=int, default=None, help="Casos por amenaza para una demo")
     parser.add_argument(
         "--sin-legitimas", action="store_true", help="Omitir las consultas legítimas"
