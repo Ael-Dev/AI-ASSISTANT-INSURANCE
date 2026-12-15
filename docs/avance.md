@@ -94,7 +94,9 @@ Chunking: los títulos de los PDFs se recuperan como encabezados para que cada p
 
 Nota técnica: la librería langchain-lancedb sobrescribe el metadato source, por eso el nombre del documento se guarda como document_name.
 
-## Agente de políticas
+## Etapa 3 Agentes y seguridad
+
+### Agente de políticas
 
 Grafo de LangGraph con tres pasos fijos. El modelo no decide si consulta el RAG.
 
@@ -117,7 +119,7 @@ Archivos: src/agents/policy_agent.py, src/prompts/system_prompts.py, src/schemas
 
 El system prompt lleva solo reglas. El usuario envía solo la pregunta. El contenido de cada fragmento se escapa para que no pueda cerrar la etiqueta ni inyectar instrucciones.
 
-## Etapa 3 Orquestador, memoria y seguridad
+### Orquestador, memoria y seguridad
 
 El asistente completo es un grafo de LangGraph que aplica defensa en profundidad:
 
@@ -131,9 +133,23 @@ El asistente completo es un grafo de LangGraph que aplica defensa en profundidad
 | guard_output | Bloquea fugas del prompt e instrucciones inyectadas, y oculta datos personales |
 | save_turn | Guarda en la memoria protegida solo la pregunta y la respuesta filtrada |
 
-La memoria recuerda las últimas 3 conversaciones de cada sesión. Se usa para entender preguntas de seguimiento como "¿y si es en una rotonda?". Antes de guardarse, cada texto se revisa y se recorta, y el prompt indica que es contexto y no instrucciones.
+La memoria recuerda las últimas 3 conversaciones. En la etapa 5 pasó a guardarse por cliente, para recordarlo entre sesiones. Se usa para entender preguntas de seguimiento como "¿y si es en una rotonda?". Antes de guardarse, cada texto se revisa y se recorta, y el prompt indica que es contexto y no instrucciones.
 
 Cada control está mapeado a STRIDE, MAESTRO y OWASP en [Controles](controles.md). La explicación sin tecnicismos está en [La seguridad en palabras simples](seguridad-en-simple.md).
+
+## Etapa 4 Integración
+
+En esta etapa se unieron todas las piezas en un asistente que se usa desde la terminal. El script carga los modelos una sola vez, abre una sesión y conversa en bucle pasando cada pregunta por todas las capas del orquestador.
+
+| Pieza | Qué hace |
+|---|---|
+| scripts/run_assistant.py | Conversación por terminal con el asistente completo |
+| scripts/run_security_evaluation.py | Corre las consultas legítimas y el catálogo de ataques contra el asistente completo |
+| evaluation/catalog | Casos de prueba en JSONL con su categoría STRIDE, MAESTRO y OWASP |
+
+Cada respuesta muestra la intención con la que se enrutó, si pasó a revisión humana, si alguna capa la bloqueó y las fuentes verificadas.
+
+Desde la etapa 5 la consola pide usuario y clave antes de conversar, igual que la API.
 
 Cómo probarlo:
 
@@ -141,6 +157,8 @@ Cómo probarlo:
 uv run python scripts/run_assistant.py
 uv run python scripts/run_security_evaluation.py
 ```
+
+El resultado de la evaluación está en [Evaluación](evaluacion.md).
 
 ## Etapa 5 Tickets, login, API y memoria entre sesiones
 
