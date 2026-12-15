@@ -2,6 +2,8 @@
 
 Asistente de soporte para una aseguradora de autos, construido como prototipo académico con **LangChain y LangGraph**. Responde preguntas sobre los manuales de siniestros y sobre la ficha del propio cliente, recuerda al cliente entre sesiones y abre tickets para un asesor humano con la aprobación de la persona. Todo con defensa en profundidad frente a los riesgos de OWASP para modelos de lenguaje y agentes de IA.
 
+Es una demo académica que corre en local con datos sintéticos o públicos. No es un producto listo para clientes reales.
+
 > Proyecto académico · Curso de Ciberseguridad en IA
 > Diseño: [AI-ASSISTANT-INSURANCE-Agentic-RAG-Architecture.md](AI-ASSISTANT-INSURANCE-Agentic-RAG-Architecture.md)
 > Página del proyecto: [ael-dev.github.io/AI-ASSISTANT-INSURANCE](https://ael-dev.github.io/AI-ASSISTANT-INSURANCE/)
