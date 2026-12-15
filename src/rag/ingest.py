@@ -14,6 +14,11 @@ from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharac
 
 # Módulos del proyecto
 from src.config.settings import Settings
+from src.security.audit import log_security_event
+from src.security.validators.input_validator import (
+    PROMPT_INJECTION_PATTERNS,
+    normalize_for_detection,
+)
 
 # Logger propio de este módulo
 logger = logging.getLogger(__name__)
@@ -41,6 +46,32 @@ def add_markdown_headings(markdown_text: str) -> str:
     return markdown_text
 
 
+# Detectar fragmentos envenenados antes de indexarlos
+def remove_suspicious_chunks(chunks: list[Document]) -> list[Document]:
+    """Un documento manipulado no llega a la base vectorial.
+
+    STRIDE: Tampering. OWASP LLM: LLM04 Data and Model Poisoning y LLM08 Vector and
+    Embedding Weaknesses. OWASP Agentic: ASI06 Memory and Context Poisoning.
+    MAESTRO: capa 2 Data Operations.
+    """
+    # Conservar solo los fragmentos sin patrones de prompt injection
+    safe_chunks = [
+        chunk
+        for chunk in chunks
+        if not any(
+            pattern.search(normalize_for_detection(chunk.page_content))
+            for pattern in PROMPT_INJECTION_PATTERNS
+        )
+    ]
+    # Registrar cuántos se descartaron, sin guardar su contenido
+    skipped_count = len(chunks) - len(safe_chunks)
+    if skipped_count:
+        logger.warning("Fragmentos sospechosos descartados: %d", skipped_count)
+        log_security_event("suspicious_chunk_skipped", "skipped", agent="ingestion")
+    # Devolver los fragmentos seguros
+    return safe_chunks
+
+
 # Dividir los Markdown en fragmentos
 def split_markdown_into_chunks(markdown_paths: list[Path], settings: Settings) -> list[Document]:
     """Divide primero por encabezados y luego por tamaño para mantener el contexto."""
@@ -66,6 +97,9 @@ def split_markdown_into_chunks(markdown_paths: list[Path], settings: Settings) -
             section.metadata["document_name"] = markdown_path.stem
         # Subdividir por tamaño y acumular
         chunks.extend(size_splitter.split_documents(sections))
+
+    # Descartar fragmentos que contienen instrucciones dirigidas al modelo
+    chunks = remove_suspicious_chunks(chunks)
 
     # Informar cuántos fragmentos hay
     logger.info("Chunks generados: %d", len(chunks))

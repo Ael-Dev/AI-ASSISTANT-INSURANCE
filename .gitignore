@@ -22,7 +22,6 @@ data/vectorstore/
 
 # Logs
 logs/*.log
-logs/attack_runs/*.json
 
 # Datos procesados generados
 data/processed/

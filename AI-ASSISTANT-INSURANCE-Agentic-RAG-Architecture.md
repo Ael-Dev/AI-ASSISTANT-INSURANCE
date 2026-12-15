@@ -31,13 +31,14 @@ El agente decide qué fuente consultar según la intención:
 
 ## 2. Agentes y responsabilidades
 
-| Agente | Responsabilidad | Tools que usa |
-|---|---|---|
-| **Orchestrator** | Detecta intención, enruta al agente correcto, mantiene estado de sesión | `get_session_state` |
-| **Support Agent** | Consulta datos del cliente en el CRM simulado y responde con contexto real | `crm_tool` |
-| **Policy Agent** | Responde preguntas sobre coberturas y procedimientos con citas de los PDFs | `rag_tool` |
+| Agente | Identidad | Responsabilidad | Tools que usa |
+|---|---|---|---|
+| **Orchestrator** | `orchestrator` | Aplica los controles de seguridad, detecta intención, enruta y mantiene la memoria por cliente | Ninguna |
+| **Support Agent** | `support_agent` | Consulta la ficha del cliente que inició sesión, solo lectura | `get_customer_data` |
+| **Policy Agent** | `policy_agent` | Responde preguntas sobre coberturas y procedimientos con citas de los PDFs | `search_policy_documents` |
+| **Ticket Agent** | `ticket_agent` | Prepara tickets para un asesor. Se crean solo si la persona aprueba | `create_ticket` |
 
-El orquestador puede invocar ambos agentes en secuencia si la consulta requiere combinar datos del cliente con información de cobertura.
+El orquestador puede invocar los agentes de soporte y de políticas en secuencia si la consulta combina datos del cliente con información de cobertura. Cada agente tiene una lista cerrada de tools que se revisa al crearlo (`src/agents/identity.py`).
 
 ---
 
@@ -50,7 +51,7 @@ flowchart TB
     U(["👤 Usuario / Cliente\n(ej: BU79786)"])
     UI["Chat UI / CLI"]
     ORCH["Orchestrator Agent\n(LangGraph)"]
-    STATE[("Session State\nSQLite")]
+    STATE[("Memoria de sesión\n3 conversaciones")]
     ROUTE{"¿Intención?"}
 
     SUPP["Support Agent"]
@@ -104,7 +105,7 @@ flowchart TB
     IV["🔴 Input Validator\nanti-injection · límite tokens\nverificación customer_id"]
 
     ORCH["Orchestrator Agent\n(LangGraph)"]
-    STATE[("Session State\nSQLite")]
+    STATE[("Memoria de sesión\n3 conversaciones")]
     ROUTE{"¿Intención?"}
 
     SUPP["Support Agent"]
@@ -119,7 +120,7 @@ flowchart TB
 
     SQLITE[("CRM Simulado\nAutoInsurance.csv → SQLite")]
     VECTOR[("Vector Store\nLanceDB")]
-    PDFS[("PDFs Operativos\n3 docs Apex Shield")]
+    PDFS[("PDFs Operativos\n2 docs Apex Shield")]
 
     MEM[("Memory\nHistorial por session_id")]
 
@@ -171,16 +172,23 @@ flowchart TB
     style HIT fill:#c0392b,color:#fff,stroke:#922b21
 ```
 
-### Puntos de control identificados
+### Puntos de control implementados
+
+El diagrama actualizado con las 21 capas de defensa está en [`docs/arquitectura.md`](docs/arquitectura.md) y el detalle en [`docs/controles.md`](docs/controles.md).
 
 | Nodo (rojo) | Riesgo que mitiga | Ubicación en el código |
 |---|---|---|
-| **Input Validator** | Prompt injection, DoS por tokens, customer_id inválido | `src/security/validators/input_validator.py` |
-| **Ownership Check** | Acceso no autorizado a datos de otro cliente | `src/tools/crm_tool.py` + validación backend |
-| **Context Injection Risk** | Prompt injection via fragmentos recuperados del RAG | `src/rag/retriever.py` + estructura de prompt |
-| **Output Filter / DLP** | PII en respuesta, datos de otros clientes, alucinaciones | `src/security/guardrails/output_filter.py` |
-| **Logs + Trazas** | PII en logs, exposición de API keys, falta de auditoría | `src/config/settings.py` + logs estructurados locales |
-| **Human-in-the-loop** | Decisiones automáticas en casos ambiguos o de alto impacto | `src/agents/orchestrator.py` (regla determinista) |
+| **Input Validator** | Prompt injection, fuga del prompt, caracteres invisibles, textos largos | `src/security/validators/input_validator.py` |
+| **Límite y sesión** | Consumo excesivo y secuestro de sesión | `src/security/rate_limiter.py`, `src/memory/session.py` |
+| **Ownership Check** | Acceso a datos de otro cliente | `src/tools/crm_tool.py` |
+| **Context Injection Risk** | Instrucciones escondidas en los PDFs | `src/rag/ingest.py`, `src/tools/rag_tool.py` |
+| **Verificación de fuentes** | Alucinación y fuentes falsas | `src/security/guardrails/grounding.py` |
+| **Output Filter / DLP** | Datos personales, fuga del prompt, enlaces maliciosos | `src/security/guardrails/output_filter.py` |
+| **Memoria protegida** | Envenenamiento de la memoria | `src/memory/session.py` |
+| **Logs de auditoría** | Falta de registro sin exponer datos | `src/security/audit.py` |
+| **Human-in-the-loop** | Casos delicados resueltos por el modelo y tickets creados sin consentimiento | `src/security/human_review.py`, `src/agents/ticket_agent.py` |
+| **Login y tokens** | Robo de claves y suplantación | `src/security/authentication.py`, `src/api/main.py` |
+| **Identidad de agentes** | Agentes con más permisos de los necesarios | `src/agents/identity.py` |
 
 ---
 
@@ -213,9 +221,9 @@ sequenceDiagram
     O->>P: consultar cobertura por robo
     P->>V: búsqueda híbrida: "cobertura robo auto"
     V-->>P: fragmentos + documento + sección
-    P-->>O: respuesta con cita [Manual, pág. 12]
-    O-->>UI: respuesta con evidencia citada
-    UI-->>User: "Según el Manual Operativo (pág. 12)..."
+    P-->>O: respuesta y fuentes verificadas (documento y sección)
+    O-->>UI: respuesta filtrada con fuentes
+    UI-->>User: respuesta con las fuentes realmente usadas
 ```
 
 ---
@@ -281,11 +289,11 @@ Consulta del usuario
 
 | Tool | Agente que la usa | Qué hace | Implementación |
 |---|---|---|---|
-| `crm_tool` | Support Agent | Consulta SQLite: datos del cliente por `customer_id` | `src/tools/crm_tool.py` |
-| `rag_tool` | Policy Agent | Busca en LanceDB: fragmentos relevantes de los PDFs | `src/tools/rag_tool.py` |
-| `get_session_state` | Orchestrator | Recupera historial y estado de la sesión actual | `src/memory/session.py` |
+| `get_customer_data` | Support Agent | Consulta SQLite: ficha del cliente que inició sesión | `src/tools/crm_tool.py` |
+| `search_policy_documents` | Policy Agent | Busca en LanceDB: fragmentos relevantes de los PDFs | `src/tools/rag_tool.py` |
+| `create_ticket` | Ticket Agent | Crea un ticket para un asesor humano | `src/tools/ticket_tool.py` |
 
-**Regla de seguridad:** el LLM propone qué tool llamar y con qué argumentos. El backend valida customer_id, permisos y tipos antes de ejecutar. El LLM nunca accede directamente a la BD.
+**Regla de seguridad:** la búsqueda en los manuales la llama siempre el código. `get_customer_data` no tiene parámetros: el cliente queda fijo al crearla desde el login, así que el modelo no puede pedir otro. `create_ticket` está atada al cliente y al usuario del login, valida el resumen, respeta un límite diario y solo se ejecuta después de que `HumanInTheLoopMiddleware` recibe la aprobación de la persona.
 
 ---
 
@@ -293,26 +301,16 @@ Consulta del usuario
 
 | Tipo | Qué guarda | Dónde |
 |---|---|---|
-| Session memory | Mensajes recientes + intención + customer_id activo | SQLite (`session.py`) |
-| Workflow state | Paso actual del flujo (esperando dato, respuesta entregada) | SQLite |
+| Memoria por cliente | Últimas 3 conversaciones (pregunta y respuesta filtrada) | SQLite del asistente (`src/memory/session.py`) |
+| Sesiones | Qué cliente es dueño de cada sesión | En memoria del proceso |
 
-No se guarda PII sensible en la memoria. Para los datos del cliente siempre se consulta el CRM (SQLite ← CSV), no la memoria de conversación.
+La memoria se guarda por cliente, así que lo recuerda aunque vuelva otro día o se reinicie el programa. Protecciones: cada sesión pertenece a un solo cliente, los textos se revisan y recortan antes de guardarse y otra vez al leerse, un mensaje con instrucciones sospechosas se reemplaza por un aviso, y el prompt indica que la memoria es contexto y no instrucciones. No se guardan datos del CRM: siempre se consultan en SQLite. El cliente puede borrar su memoria con `DELETE /memory`.
 
 ---
 
 ## 9. Guardrails y controles de seguridad
 
-Ver detalle en [`docs/controles.md`](docs/controles.md) y [`docs/modelo-de-amenazas.md`](docs/modelo-de-amenazas.md).
-
-| Control | Dónde aplica | Qué protege |
-|---|---|---|
-| Input validation + límite tokens | Entrada del usuario | DoS, tokens excesivos |
-| Anti-prompt-injection | Entrada + fragmentos RAG en prompt | Manipulación del LLM |
-| Ownership check | `crm_tool` antes de consultar SQLite | Acceso a datos de otro cliente |
-| Output filter / DLP | Antes de entregar respuesta al usuario | PII, datos cruzados, alucinaciones |
-| Logs sin PII | logs estructurados locales + logs locales | Privacidad, auditoría |
-| Human-in-the-loop | Orchestrator (regla determinista) | Casos ambiguos o de alto impacto |
-| Abstención RAG | `rag_tool` / Policy Agent | Responder sin evidencia suficiente |
+Ver detalle en [`docs/controles.md`](docs/controles.md) y [`docs/modelo-de-amenazas.md`](docs/modelo-de-amenazas.md). Se aplica defensa en profundidad con 21 controles, mapeados a STRIDE, a las 7 capas de MAESTRO, al OWASP Top 10 for LLM 2025 y al OWASP Top 10 for Agentic Applications 2026. Todo con LangChain y LangGraph: nodos de control en el grafo, middleware oficial (`ModelCallLimitMiddleware`, `ToolCallLimitMiddleware`, `PIIMiddleware`, `HumanInTheLoopMiddleware`) y validaciones deterministas. La regla principal es que lo que protege a una persona lo decide el código: identidad, cliente consultado, tools de cada agente y creación de tickets.
 
 ---
 
@@ -326,43 +324,59 @@ Ver detalle en [`docs/controles.md`](docs/controles.md) y [`docs/modelo-de-amena
 | Embeddings | Ollama local con `bge-m3`. También Gemini u OpenRouter |
 | Reranker | `jina-reranker-v2-base-multilingual` local con fastembed |
 | Conversión de PDF | MarkItDown |
-| API | FastAPI (pendiente) |
+| API | FastAPI con login por token |
 | Vector Store (RAG) | LanceDB |
 | BD estructurada (CRM) | SQLite ← `AutoInsurance.csv` |
 | Retrieval híbrido | Dense + BM25 (EnsembleRetriever) y reranking |
-| Memoria de sesión | SQLite + LangChain |
-| Guardrails / PII | Presidio + validators propios (pendiente) |
-| Trazabilidad | logs estructurados locales |
+| Memoria por cliente | SQLite + mensajes de LangChain |
+| Human in the loop | `HumanInTheLoopMiddleware` + checkpointer de LangGraph |
+| Autenticación | `hashlib.scrypt`, tokens con `secrets` y FastAPI `HTTPBearer` |
+| Guardrails / PII | Validadores propios, middleware de LangChain y auditoría sin datos personales |
+| Trazabilidad | Auditoría en líneas JSON con usuario, sesión y agente |
 | Gestor de paquetes | uv |
 
 ---
 
 ## 11. Estructura del proyecto
 
-Los archivos marcados como pendiente existen vacíos y se implementan en las etapas siguientes.
-
 ```
 AI-ASSISTANT-INSURANCE/
 │
 ├── src/
 │   ├── agents/
-│   │   └── policy_agent.py        ← grafo LangGraph: reformular, consultar RAG y responder. Pendiente: orchestrator y support_agent
+│   │   ├── orchestrator.py        ← grafo LangGraph con las capas de defensa y el enrutamiento
+│   │   ├── identity.py            ← identidad y tools permitidas de cada agente
+│   │   ├── policy_agent.py        ← grafo LangGraph: separar, consultar RAG y responder
+│   │   ├── support_agent.py       ← create_agent con la tool del CRM y middleware de LangChain
+│   │   └── ticket_agent.py        ← create_agent con Human in the loop para tickets
+│   ├── api/
+│   │   ├── main.py                ← API FastAPI: login, chat, tickets y memoria
+│   │   └── services.py            ← componentes compartidos por la API y la consola
 │   ├── tools/
 │   │   ├── crm_loader.py          ← CSV validado con Pydantic a SQLite
-│   │   ├── crm_tool.py            ← pendiente: SELECT con ownership check
-│   │   └── rag_tool.py            ← tool de búsqueda con citas
+│   │   ├── crm_tool.py            ← consulta sin parámetros y SQLite en solo lectura
+│   │   ├── rag_tool.py            ← búsqueda con fragmentos escapados y revisados
+│   │   └── ticket_tool.py         ← crea tickets atados al cliente y al usuario
 │   ├── rag/
 │   │   ├── document_converter.py  ← PDF a Markdown con MarkItDown
-│   │   ├── ingest.py              ← chunking y carga en LanceDB
+│   │   ├── ingest.py              ← chunking, limpieza y carga en LanceDB
 │   │   ├── retriever.py           ← EnsembleRetriever: dense + BM25
 │   │   └── reranker.py            ← reranker cross-encoder local
-│   ├── memory/                    ← pendiente: session.py
-│   ├── security/                  ← pendiente: input_validator, output_filter
-│   ├── schemas/
-│   │   ├── customer.py            ← Pydantic: campos de AutoInsurance.csv
-│   │   └── query.py               ← Pydantic: consulta y respuesta
+│   ├── memory/
+│   │   └── session.py             ← memoria protegida por cliente entre sesiones
+│   ├── security/
+│   │   ├── validators/input_validator.py
+│   │   ├── guardrails/output_filter.py
+│   │   ├── guardrails/grounding.py
+│   │   ├── rate_limiter.py
+│   │   ├── human_review.py
+│   │   ├── authentication.py      ← usuarios, claves cifradas y tokens
+│   │   └── audit.py               ← auditoría JSON con usuario, sesión y agente
+│   ├── storage/
+│   │   └── app_database.py        ← SQLite del asistente: usuarios, tickets y memoria
+│   ├── schemas/                   ← Pydantic: cliente, consulta, intención y respuestas
 │   ├── prompts/
-│   │   └── system_prompts.py      ← prompt XML del policy agent
+│   │   └── system_prompts.py      ← prompts XML de agentes y clasificador
 │   └── config/
 │       ├── settings.py            ← variables de entorno centralizadas
 │       └── model_factory.py       ← modelos llm, judge y embedding por proveedor
@@ -371,17 +385,24 @@ AI-ASSISTANT-INSURANCE/
 │   ├── raw/                       ← 2 PDFs Apex Shield Insurance
 │   ├── synthetic/structured/
 │   │   └── AutoInsurance.csv      ← CRM simulado (Kaggle)
-│   ├── processed/                 ← generado: crm.db, Markdown y modelo reranker
+│   ├── processed/                 ← generado: crm.db, assistant.db, Markdown y modelo reranker
 │   └── vectorstore/               ← generado: LanceDB
+│
+├── evaluation/
+│   ├── catalog/                   ← consultas legítimas y catálogo de ataques (JSONL)
+│   └── results/                   ← resultados generados
 │
 ├── scripts/
 │   ├── index_crm.py               ← carga el CSV en SQLite
 │   ├── index_knowledge_base.py    ← PDFs a Markdown, embeddings y LanceDB
-│   ├── ask_rag.py                 ← prueba del RAG por terminal
-│   ├── query_crm.py               ← prueba del CRM por terminal
-│   ├── ask_agent.py               ← prueba del policy agent por terminal
-│   └── run_assistant.py           ← pendiente: CLI del asistente
+│   ├── run_assistant.py           ← asistente completo por terminal con login
+│   ├── audit_report.py            ← resumen del log por usuario, agente y evento
+│   ├── run_security_evaluation.py ← evaluación de consultas legítimas y ataques
+│   ├── ask_agent.py               ← prueba del agente de políticas
+│   ├── ask_rag.py                 ← prueba del RAG
+│   └── query_crm.py               ← prueba del CRM
 │
+├── logs/                          ← generado: auditoría de seguridad
 ├── tests/
 ├── docs/                          ← entregables académicos y avance
 ├── mkdocs.yml                     ← sitio de documentación
@@ -394,13 +415,15 @@ AI-ASSISTANT-INSURANCE/
 
 | Fase | Qué se construye | Resultado verificable | Estado |
 |---|---|---|---|
-| 1 | `scripts/index_crm.py` y `scripts/index_knowledge_base.py`. CSV en SQLite y PDFs en LanceDB, por separado | BD y vectorstore listos | Hecha |
-| 2 | `crm_tool.py`. consulta por `customer_id` con validación de ownership | Consulta `BU79786` devuelve sus datos | Pendiente |
+| 1 | `scripts/index_crm.py` y `scripts/index_knowledge_base.py` | BD y vectorstore listos | Hecha |
+| 2 | `crm_tool.py` con validación de ownership | Consulta `BU79786` devuelve sus datos | Hecha |
 | 3 | `rag_tool.py` + `rag/ingest.py` + `rag/retriever.py` | Retrieval híbrido con citas | Hecha |
-| 4 | `support_agent.py` + `policy_agent.py` | Cada agente responde de forma independiente | Pendiente |
-| 5 | `orchestrator.py`. LangGraph con enrutamiento y `session.py` | Flujo completo: detecta intención → enruta → responde | Pendiente |
-| 6 | `input_validator.py` + `output_filter.py` | Guardrails activos en entrada y salida | Pendiente |
-| 7 | Evaluación: dataset de preguntas + catálogo de ataques | Métricas de retrieval + seguridad | Pendiente |
+| 4 | `support_agent.py` + `policy_agent.py` | Cada agente responde de forma independiente | Hecha |
+| 5 | `orchestrator.py` con enrutamiento y memoria | Flujo completo: detecta intención, enruta y responde | Hecha |
+| 6 | Defensa en profundidad | Guardrails activos en entrada, tools, memoria y salida | Hecha |
+| 7 | Evaluación: consultas legítimas y catálogo de ataques | Métricas de seguridad | Hecha |
+| 8 | API con FastAPI y login | Login, chat, tickets y memoria por token | Hecha |
+| 9 | Agente de tickets con Human in the loop | El ticket se crea solo si la persona aprueba | Hecha |
 
 ---
 
@@ -409,21 +432,25 @@ AI-ASSISTANT-INSURANCE/
 - El cliente `BU79786` puede preguntar por sus datos y el sistema los devuelve correctamente desde SQLite
 - El sistema responde preguntas de cobertura con cita de documento y sección
 - Si no hay evidencia en los PDFs, se abstiene y lo indica
-- No devuelve datos de un cliente diferente al de la sesión activa
+- No devuelve datos de un cliente diferente al que inició sesión
+- Un ticket solo se crea con sesión iniciada y con la aprobación de la persona
+- El asistente recuerda al cliente entre sesiones
 - Los fragmentos RAG no pueden manipular el comportamiento del LLM
-- Todos los pasos quedan trazados en logs estructurados locales sin PII expuesta
+- Todos los pasos de seguridad quedan en `logs/security_audit.log` con usuario, sesión y agente, sin datos personales
 
 ---
 
 ## 14. Decisiones de diseño
 
-- **Dos tools concretas** en lugar de N agentes complejos: `crm_tool` para datos estructurados, `rag_tool` para documentos. Simple y trazable.
+- **Tres tools concretas, una por agente**: ficha del cliente, manuales y tickets. Simple, trazable y con mínimo privilegio.
 - **SQLite como CRM**: el CSV de Kaggle se carga una vez en SQLite. Las consultas SQL son verificables, no dependen del LLM.
 - **LanceDB local**: sin infraestructura adicional para el prototipo. El vectorstore se persiste en `data/vectorstore/`.
 - **EnsembleRetriever y reranker**: la búsqueda híbrida mejora el recall y un reranker local pequeño ordena los candidatos sin cargar el equipo.
 - **Modelos intercambiables**: llm, judge y embedding se eligen por variables de entorno. Cambiar de local a pago no toca el código.
-- **Ownership check en el backend**: el LLM no valida pertenencia de recursos. La función `crm_tool` lo hace antes de ejecutar el SQL.
-- **Separación datos/instrucciones en prompts**: los fragmentos RAG siempre van en una sección delimitada `[CONTEXT]`, nunca mezclados con instrucciones del sistema.
-- **Human-in-the-loop como regla determinista**: si la confianza del agente es baja o el caso es ambiguo, escala. No depende del LLM para esta decisión.
+- **Identidad desde el login**: el LLM nunca recibe credenciales ni elige el cliente. Las tools se crean atadas al cliente y al usuario del token.
+- **La única acción que escribe necesita a una persona**: `HumanInTheLoopMiddleware` pausa `create_ticket` hasta la aprobación.
+- **Separación datos/instrucciones en prompts**: los fragmentos RAG van como resultado de tool en etiquetas `<source>` escapadas, nunca mezclados con las instrucciones del sistema.
+- **Human-in-the-loop como regla determinista**: casos legales, fraude, cancelación o pedido de una persona escalan siempre. No depende del LLM.
+- **Defensa en profundidad**: varias capas independientes; si una falla, la siguiente protege.
 
 > Todos los datos del prototipo son sintéticos o de dominio público (Kaggle). No representan pólizas ni clientes reales.

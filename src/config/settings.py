@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 
 # Librerías externas
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -84,6 +84,8 @@ class Settings(BaseSettings):
     markdown_documents_directory: Path = Path("data/processed/markdown")
     # Archivo de la base SQLite del CRM
     sqlite_database_path: Path = Path("data/processed/crm.db")
+    # Base SQLite propia del asistente con usuarios, tickets y memoria
+    app_database_path: Path = Path("data/processed/assistant.db")
     # Carpeta de la base vectorial LanceDB
     vector_store_directory: Path = Path("data/vectorstore")
     # Nombre de la tabla de vectores
@@ -115,9 +117,45 @@ class Settings(BaseSettings):
     # Peso de la búsqueda por palabras clave
     bm25_weight: float = Field(default=0.5, ge=0.0, le=1.0)
 
+    # Seguridad
+    # Largo máximo de una pregunta en caracteres
+    max_input_characters: int = Field(default=2000, gt=0)
+    # Peticiones permitidas por sesión dentro de la ventana de tiempo
+    rate_limit_max_requests: int = Field(default=10, gt=0)
+    # Duración de la ventana de tiempo en segundos
+    rate_limit_window_seconds: int = Field(default=60, gt=0)
+    # Llamadas máximas al modelo y a las tools por turno del agente de soporte
+    max_model_calls_per_turn: int = Field(default=3, gt=0)
+    max_tool_calls_per_turn: int = Field(default=2, gt=0)
+    # Palabras en común mínimas para aceptar que una fuente sustenta la respuesta
+    grounding_min_shared_words: int = Field(default=3, gt=0)
+    # Conversaciones recientes que recuerda cada sesión
+    memory_max_turns: int = Field(default=3, gt=0)
+    # Caracteres máximos de cada mensaje guardado en memoria
+    memory_max_message_characters: int = Field(default=1000, gt=0)
+    # Archivo local donde se registran los eventos de seguridad
+    audit_log_path: Path = Path("logs/security_audit.log")
+
+    # Usuarios y tickets
+    # Usuario por defecto para probar el asistente en local
+    default_username: str = "cliente.demo"
+    # Clave del usuario por defecto. Solo se lee del .env, nunca se escribe en el código
+    # Si falta, se genera una clave aleatoria y se muestra una sola vez en la consola
+    default_password: SecretStr | None = None
+    # Cliente del CRM al que pertenece el usuario por defecto
+    default_customer_id: str = "BU79786"
+    # Minutos que dura una sesión iniciada
+    session_ttl_minutes: int = Field(default=60, gt=0)
+    # Intentos de login permitidos por usuario dentro de la ventana
+    login_max_attempts: int = Field(default=5, gt=0)
+    # Duración de la ventana de intentos de login en segundos
+    login_window_seconds: int = Field(default=300, gt=0)
+    # Tickets que un cliente puede crear por día
+    max_tickets_per_day: int = Field(default=3, gt=0)
+
     # API
-    # Host donde escuchará la API
-    api_host: str = "0.0.0.0"
+    # Host donde escuchará la API. Solo local por defecto
+    api_host: str = "127.0.0.1"
     # Puerto de la API
     api_port: int = 8000
 

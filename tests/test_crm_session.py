@@ -37,29 +37,27 @@ def test_fetch_customer_blocks_other_customer(crm_database):
 
 def test_crm_tool_returns_xml_for_session_customer(crm_database):
     crm_tool = create_crm_tool(crm_database, "BU79786")
-    message = crm_tool.invoke(
-        {"name": crm_tool.name, "args": {"customer_id": "BU79786"}, "id": "1", "type": "tool_call"}
-    )
+    message = crm_tool.invoke({"name": crm_tool.name, "args": {}, "id": "1", "type": "tool_call"})
     assert "<customer>" in message.content
     assert "<coverage>Basic</coverage>" in message.content
     assert message.artifact == {"status": "ok"}
 
 
-def test_crm_tool_denies_cross_customer_access(crm_database):
+def test_crm_tool_ignores_customer_id_from_model(crm_database):
+    # La tool no tiene parámetros. Un customer_id inventado por el modelo se ignora
     crm_tool = create_crm_tool(crm_database, "BU79786")
+    assert crm_tool.args == {}
     message = crm_tool.invoke(
         {"name": crm_tool.name, "args": {"customer_id": "QZ44356"}, "id": "1", "type": "tool_call"}
     )
-    assert message.content == ACCESS_DENIED_MESSAGE
+    assert "<customer_id>BU79786</customer_id>" in message.content
     assert "QZ44356" not in message.content
-    assert message.artifact == {"status": "denied"}
+    assert ACCESS_DENIED_MESSAGE not in message.content
 
 
 def test_crm_tool_reports_missing_customer(crm_database):
     crm_tool = create_crm_tool(crm_database, "ZZ00000")
-    message = crm_tool.invoke(
-        {"name": crm_tool.name, "args": {"customer_id": "ZZ00000"}, "id": "1", "type": "tool_call"}
-    )
+    message = crm_tool.invoke({"name": crm_tool.name, "args": {}, "id": "1", "type": "tool_call"})
     assert message.artifact == {"status": "not_found"}
 
 

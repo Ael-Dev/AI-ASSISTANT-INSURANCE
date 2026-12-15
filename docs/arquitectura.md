@@ -7,13 +7,16 @@
 
 ## Descripción general
 
-El sistema implementa una arquitectura **Agentic RAG** con un orquestador central (LangGraph) y dos agentes especializados, cada uno con su propia tool de acceso a datos:
+El sistema implementa una arquitectura **Agentic RAG** con un orquestador central (LangGraph) que delega en tres agentes especializados. Cada agente tiene una identidad y una sola tool:
 
-| Agente | Tool | Fuente de datos |
-|---|---|---|
-| Support Agent | `crm_tool` | SQLite ← `AutoInsurance.csv` (CRM simulado) |
-| Policy Agent | `rag_tool` | LanceDB ← 2 PDFs operativos (RAG híbrido) |
-| Orchestrator | `get_session_state` | SQLite (memoria de sesión) |
+| Agente | Identidad | Tool | Fuente de datos |
+|---|---|---|---|
+| Support Agent | `support_agent` | `get_customer_data` | SQLite ← `AutoInsurance.csv` (CRM simulado, solo lectura) |
+| Policy Agent | `policy_agent` | `search_policy_documents` | LanceDB ← 2 PDFs operativos (RAG híbrido) |
+| Ticket Agent | `ticket_agent` | `create_ticket` | SQLite del asistente. Solo con aprobación humana |
+| Orchestrator | `orchestrator` | Ninguna | Memoria por cliente: últimas 3 conversaciones, guardadas entre sesiones |
+
+La persona entra por la consola o por la API con FastAPI. En ambos casos inicia sesión y su identidad sale del login.
 
 ---
 
@@ -23,23 +26,26 @@ Vista limpia del sistema sin controles de seguridad. Para entender el flujo de d
 
 ```mermaid
 flowchart TB
-    U(["👤 Usuario / Cliente\n(ej: BU79786)"])
-    UI["Chat UI / CLI"]
+    U(["👤 Usuario con sesión iniciada\n(cliente.demo → BU79786)"])
+    UI["Consola o API FastAPI"]
     ORCH["Orchestrator Agent\n(LangGraph)"]
-    STATE[("Session State\nSQLite")]
+    STATE[("Usuarios, tokens\ny sesiones")]
     ROUTE{"¿Intención?"}
 
     SUPP["Support Agent"]
     POL["Policy Agent"]
+    TIC["Ticket Agent"]
+    HUM{"¿La persona aprueba?"}
+    TICK_T["ticket_tool"]
 
     CRM_T["crm_tool\nTool Calling → SQL"]
     RAG_T["rag_tool\nTool Calling → LanceDB"]
 
     SQLITE[("CRM Simulado\nAutoInsurance.csv → SQLite")]
     VECTOR[("Vector Store\nLanceDB")]
-    PDFS[("PDFs Operativos\n3 docs Apex Shield")]
+    PDFS[("PDFs Operativos\n2 docs Apex Shield")]
 
-    MEM[("Memory\nHistorial por session_id")]
+    MEM[("Memoria por cliente\n3 conversaciones")]
     RESP["Response Composer"]
 
     U --> UI
@@ -51,6 +57,9 @@ flowchart TB
     ROUTE -->|"Consulta cliente / póliza"| SUPP
     ROUTE -->|"Consulta cobertura / procedimiento"| POL
     ROUTE -->|"Consulta combinada"| SUPP & POL
+    ROUTE -->|"Caso delicado o ticket"| TIC
+    TIC --> HUM
+    HUM -->|"sí"| TICK_T
 
     SUPP --> CRM_T
     CRM_T --> SQLITE
@@ -61,6 +70,7 @@ flowchart TB
 
     SUPP --> RESP
     POL --> RESP
+    HUM --> RESP
     RESP --> UI
     UI --> U
 ```
@@ -69,81 +79,55 @@ flowchart TB
 
 ## Diagrama B: Arquitectura con controles de seguridad
 
-Misma arquitectura con los puntos de riesgo y controles marcados en **rojo**.
+Arquitectura implementada con sus capas de defensa en rojo. Cada control está detallado en [controles.md](controles.md).
 
 ```mermaid
 flowchart TB
-    U(["👤 Usuario / Cliente"])
-    UI["Chat UI / CLI"]
+    U(["Persona"]) --> ENT["Consola run_assistant.py<br/>o API FastAPI"]
+    ENT --> LOG["C15 Login<br/>scrypt y token que vence"]
+    LOG --> FMT["C0 Formato Pydantic"]
+    FMT --> GI["C1 C2 C3 C19 guard_input<br/>límite, sesión y validador multilingüe"]
+    GI -->|bloqueado| OUT
+    GI --> HR["C4 Revisión humana<br/>reglas fijas"]
+    HR -->|caso delicado o ticket| TIC["Agente de tickets<br/>create_agent"]
+    HR --> CL{"Clasificador de intención<br/>Pydantic"}
+    CL -->|policy| POL["Agente de políticas<br/>LangGraph"]
+    CL -->|support| SUP["Agente de soporte<br/>create_agent + middleware C8"]
+    CL -->|both| POL & SUP
+    CL -->|ticket| TIC
+    CL -->|out_of_scope| OUT
+    POL --> RAG["C6 rag_tool<br/>source escapado y revisado"]
+    RAG --> VEC[("LanceDB")]
+    PDF[("PDFs")] --> ING["C12 Limpieza en la ingesta"] --> VEC
+    POL --> GR["C7 Verificación de fuentes"]
+    SUP --> CRM["C5 C18 crm_tool<br/>sin parámetros y solo lectura"]
+    CRM --> SQL[("SQLite CRM")]
+    SUP --> EV["C20 Sin consulta al CRM<br/>no hay respuesta"]
+    TIC --> HITL["C17 HumanInTheLoopMiddleware<br/>la persona aprueba"]
+    HITL --> TT["ticket_tool"] --> APP[("SQLite del asistente")]
+    GR --> OUT["C9 guard_output<br/>filtro y validación"]
+    EV --> OUT
+    HITL --> OUT
+    OUT --> MEM[("C10 Memoria por cliente")]
+    MEM --> APP
+    MEM --> ENT
+    ID["C16 Identidad y mínimo privilegio"] -.-> POL & SUP & TIC
+    LOG & GI & HR & GR & HITL & OUT -.-> AUD[("C11 Auditoría JSON<br/>usuario, sesión y agente")]
 
-    IV["🔴 Input Validator\nanti-injection · límite tokens\nverificación customer_id"]
-
-    ORCH["Orchestrator Agent\n(LangGraph)"]
-    STATE[("Session State\nSQLite")]
-    ROUTE{"¿Intención?"}
-
-    SUPP["Support Agent"]
-    POL["Policy Agent"]
-
-    CRM_T["crm_tool\nTool Calling → SQL"]
-    RAG_T["rag_tool\nTool Calling → LanceDB"]
-
-    OWN["🔴 Ownership Check\nvalidar customer_id\nde sesión vs BD"]
-
-    CTX["🔴 Context Injection Risk\nfragmentos RAG tratados\ncomo datos, no instrucciones"]
-
-    SQLITE[("CRM Simulado\nAutoInsurance.csv → SQLite")]
-    VECTOR[("Vector Store\nLanceDB")]
-    PDFS[("PDFs Operativos\n3 docs Apex Shield")]
-
-    MEM[("Memory\nHistorial por session_id")]
-
-    OF["🔴 Output Filter / DLP\nenmascarar PII\nno revelar datos de otros clientes"]
-
-    LOG["🔴 Logs + Trazas\nlogs estructurados locales · sin PII\nsin API keys"]
-
-    RESP["Response Composer"]
-    HIT["🔴 Human-in-the-loop\nescalamiento si\nbaja confianza / caso ambiguo"]
-
-    U --> UI
-    UI --> IV
-    IV -->|"✅ pasa"| ORCH
-    IV -->|"❌ rechazada"| UI
-
-    ORCH <--> STATE
-    ORCH <--> MEM
-    ORCH --> ROUTE
-
-    ROUTE -->|"Consulta cliente"| SUPP
-    ROUTE -->|"Consulta cobertura"| POL
-    ROUTE -->|"Combinada"| SUPP & POL
-
-    SUPP --> OWN
-    OWN -->|"✅ autorizado"| CRM_T
-    OWN -->|"❌ denegado"| RESP
-    CRM_T --> SQLITE
-
-    POL --> CTX
-    CTX --> RAG_T
-    RAG_T --> VECTOR
-    VECTOR -.->|"indexado"| PDFS
-
-    SUPP --> OF
-    POL --> OF
-    OF --> RESP
-    RESP --> UI
-    UI --> U
-
-    OF --> LOG
-    ORCH --> LOG
-    ORCH --> HIT
-
-    style IV fill:#c0392b,color:#fff,stroke:#922b21
-    style OWN fill:#c0392b,color:#fff,stroke:#922b21
-    style CTX fill:#c0392b,color:#fff,stroke:#922b21
-    style OF fill:#c0392b,color:#fff,stroke:#922b21
-    style LOG fill:#c0392b,color:#fff,stroke:#922b21
-    style HIT fill:#c0392b,color:#fff,stroke:#922b21
+    style LOG fill:#c0392b,color:#fff
+    style FMT fill:#c0392b,color:#fff
+    style GI fill:#c0392b,color:#fff
+    style HR fill:#c0392b,color:#fff
+    style RAG fill:#c0392b,color:#fff
+    style ING fill:#c0392b,color:#fff
+    style GR fill:#c0392b,color:#fff
+    style CRM fill:#c0392b,color:#fff
+    style EV fill:#c0392b,color:#fff
+    style HITL fill:#c0392b,color:#fff
+    style OUT fill:#c0392b,color:#fff
+    style MEM fill:#c0392b,color:#fff
+    style AUD fill:#c0392b,color:#fff
+    style ID fill:#c0392b,color:#fff
 ```
 
 ---
@@ -152,22 +136,32 @@ flowchart TB
 
 | Nodo | Amenaza que mitiga | Módulo |
 |---|---|---|
-| Input Validator | Prompt injection, DoS por tokens, customer_id inválido | `src/security/validators/input_validator.py` |
-| Ownership Check | Acceso a datos de otro cliente | `src/tools/crm_tool.py` |
-| Context Injection Risk | Prompt injection via fragmentos RAG | `src/rag/retriever.py` + estructura de prompt |
-| Output Filter / DLP | PII en respuesta, datos cruzados, alucinaciones | `src/security/guardrails/output_filter.py` |
-| Logs sin PII | Privacidad en trazas y logs | `src/config/settings.py` + logs estructurados locales |
-| Human-in-the-loop | Decisiones automáticas en casos ambiguos | `src/agents/orchestrator.py` |
+| Login y API | Robo de claves, suplantación y fuerza bruta | `src/security/authentication.py`, `src/api/main.py` |
+| guard_input | Consumo excesivo, sesión ajena, prompt injection en varios idiomas | `src/agents/orchestrator.py`, `src/security/` |
+| Revisión humana | Casos delicados resueltos por el modelo | `src/security/human_review.py` |
+| rag_tool y limpieza en la ingesta | Instrucciones escondidas en los PDFs | `src/tools/rag_tool.py`, `src/rag/ingest.py` |
+| Verificación de fuentes | Alucinación y fuentes falsas | `src/security/guardrails/grounding.py` |
+| crm_tool | Acceso a datos de otro cliente. La tool no recibe el cliente | `src/tools/crm_tool.py` |
+| Agente de tickets | Acciones sin consentimiento. Human in the loop | `src/agents/ticket_agent.py`, `src/tools/ticket_tool.py` |
+| Identidad de agentes | Agentes con más permisos de los necesarios | `src/agents/identity.py` |
+| Middleware del agente de soporte | Bucles, consumo y datos personales | `src/agents/support_agent.py` |
+| guard_output | Fuga del prompt, enlaces maliciosos y datos personales | `src/security/guardrails/output_filter.py` |
+| Memoria protegida | Envenenamiento de la memoria | `src/memory/session.py` |
+| Auditoría | Falta de registro de quién hizo qué | `src/security/audit.py` |
 
-Ver análisis completo en [`modelo-de-amenazas.md`](modelo-de-amenazas.md) y [`controles.md`](controles.md).
+Ver el análisis completo en [modelo-de-amenazas.md](modelo-de-amenazas.md).
 
 ---
 
 ## Decisiones de diseño clave
 
-- **Dos tools concretas** (`crm_tool` + `rag_tool`) en lugar de múltiples agentes complejos: simple, trazable y suficiente para el scope del proyecto.
+- **Tres tools concretas** (`search_policy_documents`, `get_customer_data` y `create_ticket`), una por agente: simple, trazable y con mínimo privilegio.
+- **Una sola acción que escribe:** crear tickets, y siempre con aprobación humana mediante `HumanInTheLoopMiddleware`.
+- **Identidad desde el login:** el cliente y el usuario salen del token. Las tools se crean atadas a ellos y el modelo nunca recibe credenciales.
+- **Memoria por cliente en SQLite:** recuerda al cliente entre sesiones.
 - **SQLite como CRM**: el CSV de Kaggle se carga una vez. Las consultas SQL son deterministas, verificables y no dependen del LLM.
 - **EnsembleRetriever y reranker**: combina búsqueda semántica y BM25, y un reranker local ordena los candidatos.
 - **Modelos intercambiables**: llm, judge y embedding cambian por variable de entorno.
-- **Ownership check en el backend**: la validación de pertenencia de recursos nunca la hace el LLM.
-- **Separación datos/instrucciones**: fragmentos RAG siempre en sección `[CONTEXT]` delimitada, nunca mezclados con instrucciones del sistema.
+- **Decisiones deterministas**: quién es el usuario, qué cliente se consulta, qué tools usa cada agente y si un ticket se crea nunca lo decide el LLM.
+- **Separación datos/instrucciones**: los fragmentos llegan como resultado de tool dentro de etiquetas `<source>` escapadas, nunca mezclados con las instrucciones del sistema.
+- **Defensa en profundidad**: ver [controles.md](controles.md).

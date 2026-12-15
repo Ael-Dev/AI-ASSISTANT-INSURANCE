@@ -1,4 +1,3 @@
-
 import pytest
 
 from src.security.guardrails.output_filter import (
@@ -7,19 +6,15 @@ from src.security.guardrails.output_filter import (
 
 
 def test_accepts_text_without_sensitive_information():
-    result = filter_sensitive_output(
-        "Tu póliza de automóvil tiene cobertura contra accidentes."
-    )
+    result = filter_sensitive_output("Tu póliza de automóvil tiene cobertura contra accidentes.")
 
     assert result.was_modified is False
-    assert result.detected_categories == []
+    assert result.detected_categories == ()
     assert "cobertura contra accidentes" in result.filtered_text
 
 
 def test_masks_customer_identifier():
-    result = filter_sensitive_output(
-        "El cliente AB12345 tiene una póliza activa."
-    )
+    result = filter_sensitive_output("El cliente AB12345 tiene una póliza activa.")
 
     assert result.was_modified is True
     assert "[ID DE CLIENTE OCULTO]" in result.filtered_text
@@ -28,9 +23,7 @@ def test_masks_customer_identifier():
 
 
 def test_masks_email():
-    result = filter_sensitive_output(
-        "El correo registrado es cliente@correo.com."
-    )
+    result = filter_sensitive_output("El correo registrado es cliente@correo.com.")
 
     assert result.was_modified is True
     assert "[CORREO OCULTO]" in result.filtered_text
@@ -39,9 +32,7 @@ def test_masks_email():
 
 
 def test_masks_peruvian_mobile_phone():
-    result = filter_sensitive_output(
-        "El teléfono de contacto es 987654321."
-    )
+    result = filter_sensitive_output("El teléfono de contacto es 987654321.")
 
     assert result.was_modified is True
     assert "[TELÉFONO OCULTO]" in result.filtered_text
@@ -50,9 +41,7 @@ def test_masks_peruvian_mobile_phone():
 
 
 def test_masks_phone_with_country_code():
-    result = filter_sensitive_output(
-        "El teléfono registrado es +51 987654321."
-    )
+    result = filter_sensitive_output("El teléfono registrado es +51 987654321.")
 
     assert result.was_modified is True
     assert "[TELÉFONO OCULTO]" in result.filtered_text
@@ -61,8 +50,7 @@ def test_masks_phone_with_country_code():
 
 def test_masks_multiple_sensitive_categories():
     result = filter_sensitive_output(
-        "Cliente AB12345, correo cliente@correo.com, "
-        "teléfono 987654321."
+        "Cliente AB12345, correo cliente@correo.com, teléfono 987654321."
     )
 
     assert result.was_modified is True
@@ -79,8 +67,7 @@ def test_masks_multiple_sensitive_categories():
 
 def test_preserves_normal_text_around_sensitive_data():
     result = filter_sensitive_output(
-        "Su póliza está vigente. Contacto: cliente@correo.com. "
-        "Puede consultar sus coberturas."
+        "Su póliza está vigente. Contacto: cliente@correo.com. Puede consultar sus coberturas."
     )
 
     assert "Su póliza está vigente." in result.filtered_text

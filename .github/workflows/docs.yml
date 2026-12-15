@@ -13,7 +13,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -29,7 +29,10 @@ jobs:
         with:
           path: site
 
+  # Publicar solo desde main. En las ramas feature solo se verifica que el sitio compile
+  # GitHub Pages rechaza publicar desde otras ramas por las reglas del entorno github-pages
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment:

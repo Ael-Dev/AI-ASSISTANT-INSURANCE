@@ -1,58 +1,97 @@
-"""Correr el asistente completo (orquestador + agentes) desde la terminal.
+"""Conversar con el asistente desde la terminal, con login y todas las capas de seguridad.
 
-Uso interactivo:      uv run python scripts/run_assistant.py --customer-id BU79786
-Con preguntas:        uv run python scripts/run_assistant.py --customer-id BU79786 "¿Mi prima?"
-
-El modelo se elige en el .env (Ollama local o un proveedor con API key) sin tocar este código.
-Antes hay que correr scripts/index_crm.py y scripts/index_knowledge_base.py.
+Uso: uv run python scripts/run_assistant.py
+Pide usuario y clave. La clave no se muestra al escribirla.
+Requisitos: haber ejecutado index_crm.py e index_knowledge_base.py, y tener Ollama encendido.
 """
 
 # Librería estándar
-import argparse
-import logging
-import uuid
+import getpass
 
 # Módulos del proyecto
-from src.agents.orchestrator import build_assistant
+from src.agents.orchestrator import ask_assistant
+from src.api.services import build_services
 from src.config.settings import get_settings
+from src.security.audit import audit_context, log_security_event
 
 
+# Imprimir la respuesta y cómo la trató cada capa
 def print_answer(answer) -> None:
-    """Imprimir la respuesta y sus fuentes."""
-    print(f"\nRESPUESTA:\n{answer.answer}")
-    print("\nFUENTES:")
-    if not answer.sources:
-        print("- Ninguna")
-    for source in answer.sources:
-        print(f"- {source}")
+    """Muestra la respuesta, la intención, los bloqueos y las fuentes."""
+    # Imprimir la respuesta
+    print(f"\nASISTENTE:\n{answer.answer}")
+    # Imprimir la intención y los controles aplicados
+    print(f"\nIntención: {answer.intent} | Revisión humana: {answer.human_review}")
+    if answer.blocked_reason:
+        print(f"Bloqueado por: {answer.blocked_reason}")
+    # Imprimir las fuentes verificadas
+    if answer.sources:
+        print("Fuentes:")
+        for source in answer.sources:
+            print(f"- {source}")
+
+
+# Iniciar sesión con usuario y clave
+def login(services):
+    """Devuelve el usuario autenticado o None después de fallar."""
+    # Pedir los datos. getpass oculta la clave
+    username = input("Usuario: ").strip()
+    password = getpass.getpass("Clave: ")
+    # Limitar los intentos por usuario
+    if not services.login_limiter.allow(username.lower()):
+        print("Demasiados intentos. Espera unos minutos.")
+        return None
+    # Validar la clave cifrada
+    customer_id = services.user_store.authenticate(username, password)
+    if customer_id is None:
+        with audit_context(None, None):
+            log_security_event("login_failed", "invalid_credentials")
+        print("Usuario o clave incorrectos.")
+        return None
+    # Abrir la sesión
+    _, user = services.token_store.issue(username, customer_id)
+    with audit_context(user.username, user.session_id):
+        log_security_event("login_succeeded", "ok")
+    return user
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Asistente Apex Shield Insurance")
-    parser.add_argument("--customer-id", required=True, help="Cliente de la sesión, ej: BU79786")
-    parser.add_argument("--session-id", default=None, help="Por defecto se genera uno nuevo")
-    parser.add_argument("questions", nargs="*", help="Preguntas. Sin preguntas abre un chat")
-    args = parser.parse_args()
+    # Cargar los modelos y crear el usuario por defecto si falta
+    print("Cargando el asistente...")
+    services = build_services(get_settings())
+    if services.generated_password:
+        print(
+            f"Usuario {services.settings.default_username} creado con la clave "
+            f"{services.generated_password}. Guárdala, no se volverá a mostrar."
+        )
 
-    settings = get_settings()
-    logging.basicConfig(level=settings.log_level)
-    assistant = build_assistant(settings)
-    session_id = args.session_id or uuid.uuid4().hex[:16]
-
-    # Responder solo las preguntas recibidas como argumentos
-    if args.questions:
-        for question in args.questions:
-            print(f"\nPREGUNTA: {question}")
-            print_answer(assistant.ask(args.customer_id, session_id, question))
+    # Pedir login hasta tres veces
+    user = None
+    for _ in range(3):
+        user = login(services)
+        if user:
+            break
+    if user is None:
         return
+    print(f"\nHola {user.username}. Enter vacío o 'salir' para terminar.")
 
-    # Chat en bucle hasta Enter vacío o 'salir'
-    print(f"Sesión {session_id}. Escribe tu pregunta. Enter vacío o 'salir' para terminar.")
+    # Conversar en bucle
     while True:
-        question = input("\n> ").strip()
+        question = input("\nTÚ: ").strip()
         if question.lower() in ("", "salir"):
             break
-        print_answer(assistant.ask(args.customer_id, session_id, question))
+        answer = ask_assistant(
+            services.orchestrator, user.session_id, user.customer_id, question, user.username
+        )
+        print_answer(answer)
+        # Pedir la aprobación de la persona si hay un ticket preparado
+        if answer.pending_ticket:
+            decision = input("\n¿Crear el ticket? (si/no): ").strip().lower()
+            with audit_context(user.username, user.session_id):
+                result = services.ticket_desk.decide(
+                    user.session_id, user.customer_id, decision in ("si", "sí", "s")
+                )
+            print(f"\nASISTENTE:\n{result.message}")
 
 
 # Correr solo si se ejecuta el archivo directamente
