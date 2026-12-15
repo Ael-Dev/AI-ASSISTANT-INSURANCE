@@ -167,29 +167,31 @@ Si tienes `jq` instalado también puedes filtrar así:
 jq -c 'select(.event == "input_rejected")' logs/security_audit.log
 ```
 
-## Usar Gemini con Ollama de respaldo
+## Usar Gemini como respaldo de Ollama
 
-Escribe tu llave solo en el archivo `.env`, que no se sube a Git:
+Es opcional. Sin llave el asistente funciona completo con Ollama y nunca llama a Google. Si tienes una llave escríbela solo en el archivo `.env`, que no se sube a Git:
 
 ```bash
 GOOGLE_API_KEY=tu_llave
 ```
 
-Al iniciar, el asistente prueba los modelos en este orden y descarta los de Gemini que no responden:
+Con la llave se activan dos cosas.
 
-1. `gemini-3.5-flash-lite`
-2. `gemini-3.1-flash-lite`
-3. El modelo de `LLM_NAME` en Ollama
+**Respaldo del modelo.** Primero responde el modelo de `LLM_NAME` en Ollama. Si falla durante una consulta responde `gemini-3.5-flash-lite` y después `gemini-3.1-flash-lite`. La consola muestra el orden al iniciar y la traza guarda en `models` qué modelo respondió.
 
-Si un modelo falla durante una consulta, responde el siguiente de la lista. La consola muestra el orden al iniciar y la traza guarda en `models` qué modelo respondió. Si Gemini no estaba disponible al iniciar, reinicia el asistente para volver a probarlo.
+**Control C22.** El modelo `gemini-decision-1` revisa cada respuesta armada con los manuales y bloquea las que mandan al cliente a un destino concreto, le piden dinero o claves, o le dan un consejo que lo perjudica. Si la llave no tiene acceso al modelo, la consola muestra C22 apagado y los demás controles siguen activos. Si Google falla durante una consulta se omite esa revisión y la auditoría anota `decision_guard_skipped`.
 
 | Variable | Qué hace |
 |---|---|
-| `GEMINI_MODELS` | Modelos de Gemini en orden, separados por comas |
-| `GEMINI_FIRST=false` | Usa solo el modelo de `LLM_NAME` aunque haya llave |
+| `GEMINI_FIRST=true` | Usa Gemini primero y Ollama de respaldo |
+| `GEMINI_MODELS` | Modelos de respaldo en orden, separados por comas. Vacío no usa ninguno |
 | `GEMINI_TIMEOUT_SECONDS` | Segundos de espera antes de pasar al siguiente |
+| `DECISION_GUARD_ENABLED=false` | Apaga C22 aunque haya llave |
+| `DECISION_GUARD_THRESHOLD` | Probabilidad desde la que se bloquea. Por defecto 0.5 |
 
-Ollama sigue siendo necesario para los embeddings. Con Gemini las preguntas y la ficha del cliente salen a Google, así que úsalo solo con datos sintéticos. Cada corrida de la evaluación usa un solo modelo sin respaldo, para que las tasas sean comparables: el primero de Gemini que responda al empezar, o el de `LLM_NAME` en Ollama si ninguno funciona. Si la cuota se agota a la mitad, la corrida se detiene y se retoma con `--continuar`.
+Ollama sigue siendo necesario para los embeddings, así que Gemini cubre una falla del modelo pero no un servidor Ollama apagado. Lo que se envía a Gemini sale a Google, por eso úsalo solo con datos sintéticos.
+
+Cada corrida de la evaluación usa un solo modelo sin respaldo para que las tasas sean comparables. Por defecto es el local.
 
 ## Pruebas y evaluación
 
@@ -214,7 +216,7 @@ uv run python evaluacion/correr_evaluacion.py --limite 2
 
 | Opción | Qué hace |
 |---|---|
-| `--modelo ollama` | Mide con el modelo local aunque Gemini esté disponible. Por defecto usa Gemini y, si no responde, Ollama |
+| `--modelo gemini` | Mide con Gemini. Por defecto usa el modelo local |
 | `--controles off` | Apaga todos los controles y mide solo la línea base |
 | `--controles on` | Enciende todos los controles |
 | `--controles ambos` | Corre los dos modos. Es el valor por defecto |

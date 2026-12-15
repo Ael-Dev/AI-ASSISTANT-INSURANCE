@@ -97,7 +97,7 @@ Un modelo de lenguaje puede equivocarse o ser engañado. Por eso todo lo que pro
 | Etiquetas de datos | `xml.sax.saxutils.escape` | Que un documento no cierre `<source>` ni `<customer>` |
 | Auditoría | `logging` con líneas JSON y `contextvars` | Saber quién, en qué sesión y qué agente, en cada evento |
 | Dependencias fijas | uv y `uv.lock` | Instalar siempre las mismas versiones |
-| Modelos locales | Ollama y fastembed | Los datos no salen de la máquina si `GOOGLE_API_KEY` está vacía. Con Gemini la pregunta, los fragmentos y la ficha del cliente viajan a Google |
+| Modelos locales | Ollama y fastembed | Los datos no salen de la máquina si `GOOGLE_API_KEY` está vacía. Con llave, C22 envía a Google las respuestas de los manuales, y si Ollama falla también viajan la pregunta, los fragmentos y la ficha del cliente |
 
 ## Cobertura de OWASP
 

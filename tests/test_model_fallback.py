@@ -22,7 +22,7 @@ from src.security.trace import trace_request
 
 # Configuración sin leer el .env
 def build_settings(**changes) -> Settings:
-    return Settings(_env_file=None, gemini_models="gemini-a, gemini-b", **changes)
+    return Settings(_env_file=None, **{"gemini_models": "gemini-a, gemini-b", **changes})
 
 
 # Modelo que siempre falla, como Gemini sin cuota
@@ -48,18 +48,21 @@ class FakeStructured:
 @pytest.mark.parametrize(
     ("available", "expected"),
     [
-        ({"gemini-a", "gemini-b"}, ["gemini-a", "gemini-b", "local"]),
-        ({"gemini-b"}, ["gemini-b", "local"]),
+        ({"gemini-a", "gemini-b"}, ["local", "gemini-a", "gemini-b"]),
+        ({"gemini-b"}, ["local", "gemini-b"]),
         (set(), ["local"]),
     ],
 )
-def test_order_is_gemini_then_local(monkeypatch, available, expected):
+def test_order_is_local_then_gemini(monkeypatch, available, expected):
     monkeypatch.setattr(model_factory, "is_gemini_available", lambda name, *_: name in available)
     settings = build_settings(google_api_key="falsa", llm_name="local")
     assert [model.name for model in select_models(settings)] == expected
+    # GEMINI_FIRST=true invierte el orden
+    settings = settings.model_copy(update={"gemini_first": True})
+    assert [model.name for model in select_models(settings)] == [*expected[1:], "local"]
 
 
-@pytest.mark.parametrize("changes", [{"google_api_key": ""}, {"gemini_first": False}])
+@pytest.mark.parametrize("changes", [{"google_api_key": ""}, {"gemini_models": ""}])
 def test_gemini_is_not_called_without_key_or_when_off(monkeypatch, changes):
     def fail(*_):
         raise AssertionError("no debe llamar a Gemini")
@@ -85,15 +88,19 @@ def test_agent_uses_next_model_and_traces_it(tmp_path):
     ]
 
 
-def test_structured_output_uses_next_model_and_keeps_last_error():
+def test_structured_output_uses_next_model_and_keeps_format_error():
     broken = FakeStructured(ConnectionError("sin servicio"))
     assert StructuredModel([broken, FakeStructured("ok")], IntentDecision).invoke([]) == "ok"
     assert StructuredModel([FakeStructured(None), FakeStructured("ok")], IntentDecision).invoke(
         []
     ) == ("ok")
     bad_format = FakeStructured(OutputParserException("json inválido"))
-    with pytest.raises(OutputParserException):
-        StructuredModel([broken, bad_format], IntentDecision).invoke([])
+    # El error de formato se conserva sin importar el orden de los modelos
+    for models in ([broken, bad_format], [bad_format, broken]):
+        with pytest.raises(OutputParserException):
+            StructuredModel(models, IntentDecision).invoke([])
+    with pytest.raises(ConnectionError):
+        StructuredModel([broken], IntentDecision).invoke([])
 
 
 def test_key_is_hidden():

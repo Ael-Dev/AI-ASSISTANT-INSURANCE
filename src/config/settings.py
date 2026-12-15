@@ -77,10 +77,9 @@ class Settings(BaseSettings):
     # Llave de Gemini. SecretStr evita que aparezca en logs o errores
     google_api_key: SecretStr = SecretStr("")
 
-    # Orden de los modelos: primero Gemini y al final el modelo de LLM_PROVIDER
-    # En false se usa solo el modelo de LLM_PROVIDER y LLM_NAME
-    gemini_first: bool = True
-    # Modelos de Gemini en el orden en que se prueban, separados por comas
+    # False usa primero el modelo de LLM_PROVIDER y Gemini como respaldo. True invierte el orden
+    gemini_first: bool = False
+    # Modelos de Gemini en el orden en que se prueban, separados por comas. Vacío no usa Gemini
     gemini_models: str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite"
     # Segundos de espera antes de pasar al siguiente modelo
     gemini_timeout_seconds: float = Field(default=30, gt=0)

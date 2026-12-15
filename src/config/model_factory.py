@@ -1,6 +1,7 @@
 """Fábrica de modelos. El resto del código nunca importa un proveedor concreto.
 
-Orden de uso: cada modelo de GEMINI_MODELS y al final el de LLM_PROVIDER, que es Ollama por defecto.
+Orden de uso: el modelo de LLM_PROVIDER, que es Ollama por defecto, y después Gemini si hay llave.
+Con GEMINI_FIRST=true el orden se invierte.
 Los modelos de Gemini se prueban al iniciar. Si uno falla en una consulta responde el siguiente.
 """
 
@@ -14,8 +15,9 @@ from langchain.chat_models import init_chat_model
 from langchain.embeddings import init_embeddings
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.embeddings import Embeddings
+from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 # Módulos del proyecto
 from src.config.settings import ModelProvider, ModelSettings, Settings
@@ -140,11 +142,11 @@ def is_gemini_available(name: str, api_key: str, timeout: float) -> bool:
 
 # Elegir los modelos en el orden en que se usarán
 def select_models(settings: Settings) -> list[ModelSettings]:
-    """Primero los modelos de Gemini que responden y al final el de LLM_PROVIDER."""
+    """El de LLM_PROVIDER y los de Gemini que responden, en el orden que indica GEMINI_FIRST."""
     models: list[ModelSettings] = []
     api_key = settings.google_api_key.get_secret_value()
     # Sin llave no se intenta usar Gemini
-    if settings.gemini_first and api_key:
+    if api_key:
         names = [name.strip() for name in settings.gemini_models.split(",") if name.strip()]
         models = [
             ModelSettings(
@@ -155,10 +157,9 @@ def select_models(settings: Settings) -> list[ModelSettings]:
             for name in names
             if is_gemini_available(name, api_key, settings.gemini_timeout_seconds)
         ]
-    # El modelo configurado siempre queda como último respaldo
-    if settings.llm not in models:
-        models.append(settings.llm)
-    return models
+    # No repetir el modelo configurado si ya es uno de Gemini
+    models = [model for model in models if model.name != settings.llm.name]
+    return [*models, settings.llm] if settings.gemini_first else [settings.llm, *models]
 
 
 # Crear los modelos en orden de uso
@@ -175,28 +176,34 @@ def create_fallback_middleware(models: list[BaseChatModel]) -> list[ModelFallbac
 
 # Modelo con salida validada por Pydantic y respaldo
 class StructuredModel:
-    """Prueba cada modelo en orden y si todos fallan lanza el último error.
+    """Prueba cada modelo en orden hasta que uno responda.
 
-    No usa with_fallbacks porque lanza el primer error. Un fallo de red de Gemini ocultaría
-    el error de formato del último modelo, que los agentes sí saben manejar.
+    No usa with_fallbacks porque lanza el primer error. Si todos fallan y alguno fue un error
+    de formato se lanza ese, porque los agentes lo manejan con una abstención.
     """
 
     def __init__(self, models: list[BaseChatModel], schema: type[BaseModel]) -> None:
         self._models = [model.with_structured_output(schema) for model in models]
 
     def invoke(self, messages):
-        # Probar todos menos el último
-        for model in self._models[:-1]:
+        format_error: Exception | None = None
+        last_error: Exception | None = None
+        for model in self._models:
             try:
                 result = model.invoke(messages)
             except Exception as error:
-                logger.warning("Se usa el siguiente modelo: %s", type(error).__name__)
+                logger.warning("Falló un modelo: %s", type(error).__name__)
+                last_error = error
+                if isinstance(error, OutputParserException | ValidationError):
+                    format_error = error
                 continue
             # Una respuesta vacía también pasa al siguiente
             if result is not None:
                 return result
-        # El último modelo devuelve su respuesta o su error
-        return self._models[-1].invoke(messages)
+        # Nadie respondió. Sin errores significa que todas las respuestas llegaron vacías
+        if last_error is None:
+            return None
+        raise format_error or last_error
 
 
 # Atajo para el modelo juez

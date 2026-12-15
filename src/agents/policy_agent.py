@@ -136,7 +136,7 @@ def create_policy_agent(settings: Settings, rag_tool: BaseTool):
     system_prompt = (
         POLICY_AGENT_SYSTEM_PROMPT if settings.security_controls else POLICY_AGENT_BASELINE_PROMPT
     )
-    # Crear los modelos en orden: Gemini si está disponible y al final el local
+    # Crear los modelos en orden: el local y Gemini como respaldo si hay llave
     models = create_llm_chain(settings)
     # Modelo que devuelve el plan de búsqueda validado con Pydantic
     query_planner = StructuredModel(models, SearchPlan)

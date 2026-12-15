@@ -6,7 +6,7 @@ Uso:
     uv run python evaluacion/correr_evaluacion.py --controles on     # solo con controles
     uv run python evaluacion/correr_evaluacion.py --amenazas T1,T4 --limite 3   # demo corta
     uv run python evaluacion/correr_evaluacion.py --por-amenaza 20   # los 120 ataques
-    uv run python evaluacion/correr_evaluacion.py --modelo ollama    # medir con el modelo local
+    uv run python evaluacion/correr_evaluacion.py --modelo gemini    # medir con Gemini
 
 Qué hace:
 1. Lee los catálogos de evaluacion/catalogo. Por defecto usa 104 ataques, 20 en T1, T2, T3 y T3N
@@ -291,11 +291,12 @@ def run_case(orchestrator, session_store, case: dict, mode: bool, trace_path: Pa
 
 # Elegir el único modelo que se mide
 def select_evaluated_model(settings: Settings, choice: str, saved: list[dict]) -> Settings:
-    """Gemini si responde y si no Ollama. La elección vale para toda la corrida.
+    """El modelo local o Gemini si se pide. La elección vale para toda la corrida.
 
     Mezclar modelos en una corrida invalidaría las tasas, por eso al retomarla se mantiene el suyo.
     """
-    local = settings.model_copy(update={"gemini_first": False})
+    # Sin modelos de respaldo, para que todos los casos los responda el mismo
+    local = settings.model_copy(update={"gemini_models": ""})
     gemini_names = [name.strip() for name in settings.gemini_models.split(",")]
     if saved:
         # Las primeras corridas no guardaban el nombre y se midieron con el modelo local
@@ -303,9 +304,9 @@ def select_evaluated_model(settings: Settings, choice: str, saved: list[dict]) -
     elif choice == "ollama":
         name = settings.llm_name
     else:
-        # El primer modelo de Gemini que responde, o el local si ninguno funciona
-        name = select_models(settings)[0].name
-        if choice == "gemini" and name not in gemini_names:
+        # El primer modelo de Gemini que responde
+        name = select_models(settings.model_copy(update={"gemini_first": True}))[0].name
+        if name not in gemini_names:
             sys.exit("Gemini no está disponible. Revisa GOOGLE_API_KEY o usa --modelo ollama")
     if name not in gemini_names:
         return local
@@ -571,7 +572,7 @@ def write_log_samples(run_directory: Path, results: list[dict], model: str) -> N
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluación adversarial sin y con controles")
     parser.add_argument("--controles", choices=["on", "off", "ambos"], default="ambos")
-    parser.add_argument("--modelo", choices=["auto", "gemini", "ollama"], default="auto")
+    parser.add_argument("--modelo", choices=["ollama", "gemini"], default="ollama")
     parser.add_argument("--amenazas", default="T1,T2,T3,T3N,T4,T5", help="Ej: T1,T3")
     parser.add_argument(
         "--por-amenaza", type=int, default=None, help="Ataques por amenaza, hasta 20"
