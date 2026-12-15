@@ -7,7 +7,10 @@ Es un grafo de LangGraph con capas de control en orden fijo:
 3. classify_intent: el modelo clasifica la pregunta en una intención cerrada (Pydantic).
 4. answer_*: agente de políticas (RAG), de soporte (CRM) o ambos.
 5. guard_output: enmascara datos sensibles y bloquea fugas del prompt.
-6. save_turn: guarda en memoria solo la pregunta y la respuesta ya filtrada.
+6. save_turn: guarda en la memoria protegida solo la pregunta y la respuesta ya filtrada.
+
+La memoria recuerda las últimas conversaciones de la sesión y se comparte con el
+clasificador y con los agentes como contexto, nunca como instrucciones.
 
 Cada decisión de seguridad queda en el log de auditoría sin datos del usuario.
 """
@@ -17,7 +20,7 @@ from typing import TypedDict
 
 # Librerías externas
 from langchain_core.exceptions import OutputParserException
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
@@ -56,6 +59,8 @@ class AssistantState(TypedDict, total=False):
     customer_id: str
     # Pregunta original
     question: str
+    # Últimas conversaciones de la sesión
+    history: list[BaseMessage]
     # Intención clasificada
     intent: str
     # Respuesta en construcción
@@ -78,7 +83,7 @@ def create_orchestrator(settings: Settings):
     rag_tool = build_rag_tool(create_default_embeddings(settings), settings)
     policy_agent = create_policy_agent(settings, rag_tool)
     intent_classifier = create_default_llm(settings).with_structured_output(IntentDecision)
-    session_store = SessionStore()
+    session_store = SessionStore(settings.memory_max_turns, settings.memory_max_message_characters)
     rate_limiter = SlidingWindowRateLimiter(
         settings.rate_limit_max_requests, settings.rate_limit_window_seconds
     )
@@ -110,9 +115,9 @@ def create_orchestrator(settings: Settings):
         if not validation.is_valid:
             log_security_event("input_rejected", validation.reason or "unknown")
             return {"blocked_reason": validation.reason, "answer": validation.message}
-        # Dejar pasar la pregunta
+        # Dejar pasar la pregunta y cargar la memoria de la sesión
         log_security_event("input_accepted", "ok")
-        return {"blocked_reason": None}
+        return {"blocked_reason": None, "history": session_store.get_history(state["session_id"])}
 
     # Capa 2: escalar a una persona con reglas fijas, sin consultar al modelo
     def check_human_review(state: AssistantState) -> dict:
@@ -129,7 +134,11 @@ def create_orchestrator(settings: Settings):
         # Pedir la intención validada con Pydantic
         try:
             decision = intent_classifier.invoke(
-                [SystemMessage(INTENT_CLASSIFIER_SYSTEM_PROMPT), HumanMessage(state["question"])]
+                [
+                    SystemMessage(INTENT_CLASSIFIER_SYSTEM_PROMPT),
+                    *state.get("history", []),
+                    HumanMessage(state["question"]),
+                ]
             )
             intent = decision.intent if decision else "policy"
         # Si el modelo falla, usar los manuales, que no exponen datos del cliente
@@ -147,6 +156,7 @@ def create_orchestrator(settings: Settings):
             state["question"],
             state["session_id"],
             settings.grounding_min_shared_words,
+            state.get("history", []),
         )
         return {
             "answer": result.answer,
@@ -158,7 +168,10 @@ def create_orchestrator(settings: Settings):
     def answer_support(state: AssistantState) -> dict:
         # La tool solo puede leer al cliente de la sesión
         answer = ask_support_agent(
-            get_support_agent(state["customer_id"]), state["question"], state["customer_id"]
+            get_support_agent(state["customer_id"]),
+            state["question"],
+            state["customer_id"],
+            state.get("history", []),
         )
         return {"answer": answer, "sources": ["CRM | Ficha del cliente"]}
 

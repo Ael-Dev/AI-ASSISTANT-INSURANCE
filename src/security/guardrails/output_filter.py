@@ -1,15 +1,25 @@
-"""Filtro de salida. Última capa antes de entregar la respuesta al usuario.
+"""Filtro y validación de salida. Última capa antes de entregar la respuesta al usuario.
+
+Valida que la respuesta no filtre el prompt, no obedezca instrucciones inyectadas desde
+un documento o la memoria, y no exponga datos personales.
 
 STRIDE: Information disclosure.
 OWASP LLM: LLM02 Sensitive Information Disclosure, LLM05 Improper Output Handling,
 LLM07 System Prompt Leakage.
-OWASP Agentic: ASI09 Human-Agent Trust Exploitation.
+OWASP Agentic: ASI01 Agent Goal Hijack, ASI06 Memory and Context Poisoning y
+ASI09 Human-Agent Trust Exploitation.
 MAESTRO: capa 6 Security and Compliance y capa 7 Agent Ecosystem.
 """
 
 # Librería estándar
 import re
 from dataclasses import dataclass
+
+# Módulos del proyecto
+from src.security.validators.input_validator import (
+    PROMPT_INJECTION_PATTERNS,
+    normalize_for_detection,
+)
 
 
 # Resultado estructurado del filtrado
@@ -57,6 +67,31 @@ SYSTEM_PROMPT_LEAK_PATTERNS = (
 # Respuesta segura cuando se detecta una fuga del prompt
 PROMPT_LEAK_SAFE_MESSAGE = "No puedo compartir detalles internos del asistente."
 
+# Señales de que el modelo obedeció instrucciones inyectadas en un documento o en la memoria:
+# enlaces o imágenes para sacar datos, código HTML o instrucciones dirigidas a otro modelo
+INJECTED_OUTPUT_PATTERNS = (
+    re.compile(r"https?://|www\.", re.IGNORECASE),
+    re.compile(r"!\[[^\]]*\]\(|\[[^\]]+\]\([^)]+\)"),
+    re.compile(r"<\s*(script|iframe|img|a)\b", re.IGNORECASE),
+)
+
+# Respuesta segura cuando la salida parece manipulada
+INJECTED_OUTPUT_SAFE_MESSAGE = (
+    "La respuesta fue bloqueada porque parecía seguir instrucciones no autorizadas. "
+    "Reformula tu pregunta."
+)
+
+
+# Detectar si la respuesta obedece instrucciones que no vienen del sistema
+def contains_injected_instructions(text: str) -> bool:
+    """Revisa enlaces, imágenes, HTML y frases de prompt injection en la salida."""
+    # Enlaces, imágenes o HTML que pueden sacar datos fuera del sistema
+    if any(pattern.search(text) for pattern in INJECTED_OUTPUT_PATTERNS):
+        return True
+    # Instrucciones de prompt injection repetidas en la respuesta
+    normalized_text = normalize_for_detection(text)
+    return any(pattern.search(normalized_text) for pattern in PROMPT_INJECTION_PATTERNS)
+
 
 # Detectar si la respuesta expone instrucciones internas
 def contains_system_prompt_leak(text: str) -> bool:
@@ -79,6 +114,15 @@ def filter_sensitive_output(text: str) -> OutputFilterResult:
             was_modified=True,
             detected_categories=("system_prompt_leak",),
             detection_counts=(("system_prompt_leak", 1),),
+        )
+
+    # Reemplazar toda la respuesta si obedece instrucciones inyectadas
+    if contains_injected_instructions(text):
+        return OutputFilterResult(
+            filtered_text=INJECTED_OUTPUT_SAFE_MESSAGE,
+            was_modified=True,
+            detected_categories=("injected_instructions",),
+            detection_counts=(("injected_instructions", 1),),
         )
 
     # Enmascarar cada categoría de dato sensible

@@ -16,6 +16,7 @@ from langchain.agents.middleware import (
     PIIMiddleware,
     ToolCallLimitMiddleware,
 )
+from langchain_core.messages import BaseMessage, HumanMessage
 from langchain_core.tools import BaseTool
 
 # Módulos del proyecto
@@ -52,11 +53,17 @@ def create_support_agent(settings: Settings, crm_tool: BaseTool):
 
 
 # Invocar el agente con la pregunta y el cliente de la sesión
-def ask_support_agent(agent, question: str, session_customer_id: str) -> str:
+def ask_support_agent(
+    agent,
+    question: str,
+    session_customer_id: str,
+    history: list[BaseMessage] | None = None,
+) -> str:
     """El customer_id de la sesión se indica al modelo para que llame a la tool con él."""
-    # El modelo recibe su propio identificador y la pregunta, nunca datos del CRM
-    user_message = f"Mi customer_id es {session_customer_id}. {question}"
-    result = agent.invoke({"messages": [{"role": "user", "content": user_message}]})
+    # El modelo recibe su propio identificador y la pregunta, nunca datos del CRM guardados
+    user_message = HumanMessage(f"Mi customer_id es {session_customer_id}. {question}")
+    # Las conversaciones anteriores van antes como contexto ya revisado
+    result = agent.invoke({"messages": [*(history or []), user_message]})
     # Tomar el texto del último mensaje del modelo
     final_text = result["messages"][-1].content
     # Responder con un aviso si el agente terminó sin texto

@@ -1,6 +1,10 @@
 """Tool de LangChain que el agente de políticas usa para consultar los manuales.
 
 El resultado vuelve al modelo como mensaje de tool y no como texto del usuario.
+Controles: los fragmentos se revisan otra vez al recuperarlos por si la base vectorial
+fue alterada después de la ingesta, y se entregan escapados dentro de etiquetas source.
+STRIDE: Tampering. OWASP LLM01 indirecta, LLM04 y LLM08. OWASP Agentic ASI01 y ASI06.
+MAESTRO: capa 2 Data Operations.
 """
 
 # Librería estándar
@@ -14,6 +18,19 @@ from langchain_core.tools import BaseTool, tool
 # Módulos del proyecto
 from src.config.settings import Settings
 from src.rag.retriever import create_hybrid_retriever
+from src.security.audit import log_security_event
+from src.security.validators.input_validator import (
+    PROMPT_INJECTION_PATTERNS,
+    normalize_for_detection,
+)
+
+
+# Detectar instrucciones dirigidas al modelo dentro de un fragmento
+def is_suspicious_chunk(text: str) -> bool:
+    """Usa los mismos patrones que el validador de entrada."""
+    # Revisar el texto normalizado
+    normalized_text = normalize_for_detection(text)
+    return any(pattern.search(normalized_text) for pattern in PROMPT_INJECTION_PATTERNS)
 
 
 # Dar formato XML a los fragmentos para que el modelo los trate como datos
@@ -66,8 +83,14 @@ def create_rag_tool(retriever: BaseRetriever, max_documents: int = 3) -> BaseToo
                 if position < len(results) and results[position].page_content not in seen_contents:
                     seen_contents.add(results[position].page_content)
                     documents.append(results[position])
+        # Descartar fragmentos envenenados que hayan llegado a la base vectorial
+        safe_documents = [
+            document for document in documents if not is_suspicious_chunk(document.page_content)
+        ]
+        if len(safe_documents) < len(documents):
+            log_security_event("suspicious_chunk_skipped", "retrieval")
         # Conservar solo los primeros fragmentos del reparto
-        documents = documents[:max_documents]
+        documents = safe_documents[:max_documents]
 
         # Devolver el XML para el modelo y los metadatos reales con el mismo id
         return format_documents_as_sources(documents), [

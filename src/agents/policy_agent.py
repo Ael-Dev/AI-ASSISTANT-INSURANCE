@@ -12,7 +12,13 @@ from typing import TypedDict
 
 # Librerías externas
 from langchain_core.exceptions import OutputParserException
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
@@ -45,6 +51,9 @@ UNGROUNDED_ANSWER_MESSAGE = (
 # Máximo de consultas al RAG cuando la pregunta es compuesta
 MAX_SEARCH_QUERIES = 2
 
+# Una pregunta con menos palabras que esto se considera de seguimiento si hay historial
+FOLLOW_UP_MAX_WORDS = 6
+
 # Una pregunta es compuesta si tiene varios signos de pregunta o une otra con "y qué", "y cómo"
 COMPOUND_QUESTION_PATTERN = re.compile(
     r"\by\s+(qué|que|cómo|como|cuál|cual|cuáles|cuándo|cuánto|dónde|quién|por qué)\b",
@@ -66,6 +75,8 @@ def is_compound_question(question: str) -> bool:
 class PolicyState(TypedDict, total=False):
     # Pregunta original del usuario
     question: str
+    # Últimas conversaciones ya revisadas por la memoria protegida
+    history: list[BaseMessage]
     # Consultas que se envían al RAG
     search_queries: list[str]
     # Resultado de la tool con los fragmentos y su artefacto
@@ -95,6 +106,22 @@ def select_used_sources(artifact: list[dict], used_source_ids: list[int]) -> lis
     return format_sources([item for item in artifact if item["id"] in used_source_ids])
 
 
+# Agregar contexto a una pregunta corta de seguimiento sin cambiar sus palabras
+def build_follow_up_queries(state: PolicyState) -> list[str]:
+    """Si la pregunta es corta y hay historial, también busca junto a la pregunta anterior."""
+    # La pregunta original va siempre sin cambios
+    queries = [state["question"]]
+    # Tomar la última pregunta del usuario guardada en memoria
+    previous_questions = [
+        message.content for message in state.get("history", []) if isinstance(message, HumanMessage)
+    ]
+    # Agregar una segunda búsqueda con la pregunta anterior si la actual es corta
+    if previous_questions and len(state["question"].split()) < FOLLOW_UP_MAX_WORDS:
+        queries.append(f"{previous_questions[-1]} {state['question']}")
+    # Devolver como máximo dos consultas
+    return queries[:MAX_SEARCH_QUERIES]
+
+
 # Crear el grafo: separar, recuperar y responder
 def create_policy_agent(settings: Settings, rag_tool: BaseTool):
     """El modelo se cambia por variables de entorno sin tocar este código."""
@@ -109,7 +136,7 @@ def create_policy_agent(settings: Settings, rag_tool: BaseTool):
     def rewrite_question(state: PolicyState) -> dict:
         # Usar la pregunta original sin llamar al modelo si no parece compuesta
         if not is_compound_question(state["question"]):
-            return {"search_queries": [state["question"]]}
+            return {"search_queries": build_follow_up_queries(state)}
         # Pedir al modelo que separe los dos temas
         try:
             plan = query_planner.invoke(
@@ -141,6 +168,8 @@ def create_policy_agent(settings: Settings, rag_tool: BaseTool):
         # Reconstruir el turno: reglas, pregunta, llamada a la tool y resultado de la tool
         messages = [
             SystemMessage(POLICY_AGENT_SYSTEM_PROMPT),
+            # Conversaciones anteriores como contexto, ya revisadas por la memoria
+            *state.get("history", []),
             HumanMessage(state["question"]),
             AIMessage(
                 content="",
@@ -180,7 +209,11 @@ def create_policy_agent(settings: Settings, rag_tool: BaseTool):
 
 # Invocar el grafo y devolver una respuesta verificada y filtrada
 def ask_policy_agent(
-    agent, question: str, session_id: str, min_shared_words: int = 3
+    agent,
+    question: str,
+    session_id: str,
+    min_shared_words: int = 3,
+    history: list[BaseMessage] | None = None,
 ) -> AssistantAnswer:
     """Valida la entrada, ejecuta el grafo, verifica las fuentes y filtra la salida."""
     # Validar la pregunta antes de ejecutar el grafo
@@ -190,7 +223,7 @@ def ask_policy_agent(
         return AssistantAnswer(session_id=session_id, answer=validation.message or "")
 
     # Ejecutar los tres pasos del grafo
-    state = agent.invoke({"question": question})
+    state = agent.invoke({"question": question, "history": history or []})
     policy_answer = state["policy_answer"]
     artifact = state["retrieval_message"].artifact
     answer_text = policy_answer.answer

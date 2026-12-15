@@ -127,6 +127,10 @@ class Settings(BaseSettings):
     max_tool_calls_per_turn: int = Field(default=2, gt=0)
     # Palabras en común mínimas para aceptar que una fuente sustenta la respuesta
     grounding_min_shared_words: int = Field(default=3, gt=0)
+    # Conversaciones recientes que recuerda cada sesión
+    memory_max_turns: int = Field(default=3, gt=0)
+    # Caracteres máximos de cada mensaje guardado en memoria
+    memory_max_message_characters: int = Field(default=1000, gt=0)
     # Archivo local donde se registran los eventos de seguridad
     audit_log_path: Path = Path("logs/security_audit.log")
 
