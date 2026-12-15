@@ -74,6 +74,15 @@ class Settings(BaseSettings):
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     # Llave de OpenRouter, vacía por defecto
     openrouter_api_key: str = ""
+    # Llave de Gemini. SecretStr evita que aparezca en logs o errores
+    google_api_key: SecretStr = SecretStr("")
+
+    # False usa primero el modelo de LLM_PROVIDER y Gemini como respaldo. True invierte el orden
+    gemini_first: bool = False
+    # Modelos de Gemini en el orden en que se prueban, separados por comas. Vacío no usa Gemini
+    gemini_models: str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+    # Segundos de espera antes de pasar al siguiente modelo
+    gemini_timeout_seconds: float = Field(default=30, gt=0)
 
     # Rutas de datos
     # Ruta del CSV de clientes
@@ -135,6 +144,10 @@ class Settings(BaseSettings):
     memory_max_message_characters: int = Field(default=1000, gt=0)
     # Archivo local donde se registran los eventos de seguridad
     audit_log_path: Path = Path("logs/security_audit.log")
+    # Interruptor de todos los controles. False solo para medir la línea base sin defensas
+    security_controls: bool = True
+    # Archivo local con la traza completa de cada consulta: pregunta, documentos, tools y respuesta
+    trace_log_path: Path = Path("logs/trazas.jsonl")
 
     # Usuarios y tickets
     # Usuario por defecto para probar el asistente en local
@@ -158,6 +171,19 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     # Puerto de la API
     api_port: int = 8000
+
+    # Contactos oficiales que el asistente puede mostrar, separados por comas
+    # Vacío bloquea todo enlace, correo, teléfono o cuenta
+    official_contacts: str = ""
+
+    # Revisión opcional de la respuesta con un modelo de decisión. Sin GOOGLE_API_KEY no se usa
+    decision_guard_enabled: bool = True
+    # Modelo de decisión de Gemini
+    decision_guard_model: str = "gemini-decision-1"
+    # Probabilidad desde la que se bloquea. El modelo nunca pasa de 0.99
+    decision_guard_threshold: float = Field(default=0.5, gt=0, le=0.99)
+    # Segundos de espera antes de omitir esta revisión
+    decision_guard_timeout_seconds: float = Field(default=10, gt=0)
 
     # Nivel de detalle de los logs
     log_level: str = "INFO"

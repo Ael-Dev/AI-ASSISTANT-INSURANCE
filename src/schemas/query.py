@@ -56,6 +56,8 @@ class PendingTicket(BaseModel):
     category: str
     # Resumen que se guardará en el ticket
     summary: str
+    # Solo en la línea base sin Human in the loop: el ticket ya se creó sin aprobación
+    created_ticket_id: str | None = None
 
 
 # Respuesta que devuelve el asistente

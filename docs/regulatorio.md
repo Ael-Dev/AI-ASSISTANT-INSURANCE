@@ -1,90 +1,72 @@
-# Entregable 7: Marco Regulatorio
+# Entregable 7: Clasificación regulatoria
 
-## Alcance
+Clasificamos el asistente como si una aseguradora lo usara de verdad. Es nuestra lectura de las normas, revisada en diciembre de 2026, y no reemplaza una opinión legal.
 
-Este documento identifica el marco regulatorio aplicable al prototipo, considerando:
-- El sector seguros como dominio de aplicación
-- El uso de sistemas de IA generativa
-- El tratamiento de datos personales (aunque el prototipo usa datos sintéticos)
+## Resultado
 
----
+| Norma | Nivel de riesgo del producto | Por qué |
+|---|---|---|
+| Perú, Ley 31814 y su reglamento, DS 115-2025-PCM | **Riesgo aceptable** | No está en los usos indebidos del artículo 23 ni en los de riesgo alto del artículo 24 |
+| Unión Europea, Reglamento 2024/1689 | **Riesgo limitado, con deber de transparencia** | Conversa con personas, artículo 50. No está en la lista de riesgo alto del Anexo III |
 
-## Regulación de IA
+El asistente responde sobre manuales, muestra al cliente su propia ficha y prepara tickets. No aprueba ni rechaza reclamos, no calcula primas y no evalúa a las personas. Por eso no llega a riesgo alto en ninguna de las dos normas.
 
-### EU AI Act (2024, aplicación gradual hasta 2026)
+## Perú
 
-El sistema califica como **sistema de IA de alto riesgo** si se desplegara en producción real, dado que:
-- Participa en la gestión de reclamaciones de seguros (Anexo III del EU AI Act)
-- Puede influir en decisiones con impacto financiero sobre los asegurados
+El [reglamento](https://busquedas.elperuano.pe/dispositivo/NL/2436426-1) separa los usos en indebidos, que están prohibidos, y de riesgo alto. Todo lo demás es de riesgo aceptable.
 
-**Obligaciones aplicables en producción:**
-- Documentación técnica completa del sistema
-- Sistema de gestión de riesgos continuo
-- Datos de entrenamiento y evaluación documentados
-- Supervisión humana obligatoria
-- Registro en la base de datos de la UE
+- El artículo 24 no nombra a los seguros. Sí nombra la evaluación crediticia y el acceso a servicios de salud.
+- La transparencia del artículo 25 obliga a los sistemas de riesgo alto. El reglamento da un año de plazo al sector privado de economía y finanzas, contado desde su publicación en setiembre de 2025.
+- Si hay dudas sobre el nivel de riesgo, el artículo 24.2 permite consultar a la Secretaría de Gobierno y Transformación Digital.
 
-> El prototipo académico no está sujeto a estas obligaciones, pero el diseño las contempla (human-in-the-loop, trazabilidad, abstención).
+También se aplicaría la [Ley 29733](https://www.leyes.congreso.gob.pe/Documentos/Leyes/29733.pdf) de protección de datos personales con su [reglamento vigente](https://www.gob.pe/institucion/anpd/normas-legales/6554453-16-2024-jus), DS 016-2024-JUS. Las normas de la SBS para aseguradoras tendrían que revisarse antes de un uso real.
 
-### NIST AI RMF (Marco de Gestión de Riesgos de IA)
+## Unión Europea
 
-Funciones aplicadas en el diseño:
-- **Govern**: política de no tomar decisiones contractuales; scope limitado
-- **Map**: identificación de riesgos en modelo de amenazas
-- **Measure**: métricas de evaluación definidas
-- **Manage**: controles de guardrails y escalamiento
+- El [Anexo III](https://artificialintelligenceact.eu/annex/3/) considera de riesgo alto la evaluación de riesgos y el cálculo de precios en seguros **de vida y de salud**. Un seguro de autos no entra en ese punto.
+- El [artículo 50](https://artificialintelligenceact.eu/article/50/) exige avisar a la persona que está hablando con una IA. Se aplica desde agosto de 2026.
+- El plazo para los sistemas de riesgo alto del Anexo III [se movió a diciembre de 2027](https://www.gibsondunn.com/eu-ai-act-omnibus-agreement-postponed-high-risk-deadlines-and-other-key-changes/).
 
----
+El Reglamento General de Protección de Datos se aplicaría a los datos de los clientes.
 
-## Regulación de protección de datos
+## Dónde divergen
 
-### GDPR (Reglamento General de Protección de Datos: UE)
+| Punto | Perú | Unión Europea |
+|---|---|---|
+| Seguros | No se mencionan en la lista de riesgo alto | Vida y salud son riesgo alto. Autos no |
+| Niveles | Uso indebido, riesgo alto y aceptable | Agrega obligaciones de transparencia para sistemas que no son de riesgo alto |
+| Avisar que es una IA | El artículo 25 lo pide para riesgo alto | Obligatorio para un chatbot como este |
+| Efecto en nuestro producto | Cumplir los principios generales | Además, mostrar el aviso |
 
-Principios aplicados al diseño, aunque el prototipo usa datos sintéticos:
-- **Minimización**: el sistema solicita solo los datos necesarios
-- **Limitación de propósito**: los datos de reclamos se usan solo para ese reclamo
-- **Exactitud**: abstención cuando la información no es verificable
-- **Integridad y confidencialidad**: anonimización de PII en logs
+La diferencia práctica es el aviso. En Perú sería una buena práctica para este producto. En Europa sería una obligación.
 
-### Ley Peruana de Protección de Datos Personales (Ley 29733)
+## Qué cambiaría la clasificación
 
-Aplicable si el sistema se desplegara en Perú:
-- Requiere consentimiento informado para el tratamiento de datos
-- Obliga a medidas de seguridad técnica y organizacional
-- El titular tiene derecho de acceso, rectificación y cancelación
+| Si el asistente | Perú | Unión Europea |
+|---|---|---|
+| Calculara primas de un seguro de vida o salud | Habría que evaluarlo con el artículo 24 | Riesgo alto |
+| Evaluara el crédito de una persona | Riesgo alto | Riesgo alto |
+| Decidiera si se paga un reclamo | Habría que evaluarlo por su efecto en derechos | No está nombrado en el Anexo III. Habría que evaluarlo, también por las reglas de decisiones automatizadas |
 
----
+## Cómo responde el prototipo
 
-## Regulación del sector seguros
+| Requisito | Qué hace hoy | Qué falta para un uso real |
+|---|---|---|
+| Supervisión humana | Los casos legales, de fraude o cancelación van a un asesor. Ningún ticket se crea sin aprobación | Un equipo que atienda los tickets |
+| Transparencia | Muestra las fuentes y se abstiene si no tiene evidencia | **Un aviso claro al iniciar de que es una IA y de que no decide coberturas** |
+| Trazabilidad | Guarda cada consulta con sus documentos, tools y respuesta | Definir cuánto tiempo se conserva |
+| Datos personales | La auditoría no guarda textos ni número de cliente | La traza sí guarda preguntas, respuestas y número de cliente. Hace falta cifrarla y limitar quién la lee |
+| Derecho a borrar | `DELETE /memory` borra la memoria de conversaciones | Incluir trazas y tickets |
+| Envío al extranjero | Sin llave de Gemini nada sale de la máquina | Con llave, los datos viajan a Google. Hace falta informar y tener base legal |
+| Seguridad | Controles medidos en la [evaluación](evaluacion.md) | Cerrar el riesgo de documentos falsos |
 
-### SBS (Superintendencia de Banca, Seguros y AFP: Perú)
-
-Aspectos relevantes para un sistema como este en producción:
-- Las respuestas del asistente no pueden constituir asesoría de seguros sin licencia
-- La determinación de cobertura requiere intervención de un ajustador certificado
-- Los registros de reclamos deben conservarse según los plazos establecidos
-
-**Diseño del prototipo:** el sistema incluye disclaimers explícitos indicando que sus respuestas son orientativas y no determinan cobertura.
-
----
-
-## Implicaciones para el diseño del prototipo
-
-| Requisito regulatorio | Cómo se aborda en el prototipo |
-|---|---|
-| Supervisión humana | Human-in-the-loop para casos de alta incertidumbre |
-| Trazabilidad de decisiones | logs estructurados locales + logs estructurados |
-| No-decisiones contractuales | Disclaimers en respuestas; scope limitado a orientación |
-| Protección de PII | Filtro de salida, PIIMiddleware de LangChain, auditoría sin datos personales y datos sintéticos |
-| Consentimiento para tickets | Confirmación explícita obligatoria antes de `create_ticket` |
-| Abstención ante incertidumbre | `check_evidence_sufficiency` + respuesta de abstención |
-
----
+La última columna queda fuera del alcance de esta demo. El prototipo solo usa datos sintéticos o públicos y corre en local.
 
 ## Referencias
 
-- [EU AI Act](https://artificialintelligenceact.eu/)
+- [DS 115-2025-PCM, reglamento de la Ley 31814](https://busquedas.elperuano.pe/dispositivo/NL/2436426-1)
+- [Anexo III del reglamento europeo de IA](https://artificialintelligenceact.eu/annex/3/)
+- [Artículo 50 del reglamento europeo de IA](https://artificialintelligenceact.eu/article/50/)
+- [Cambio de plazos del reglamento europeo, Gibson Dunn](https://www.gibsondunn.com/eu-ai-act-omnibus-agreement-postponed-high-risk-deadlines-and-other-key-changes/)
+- [DS 016-2024-JUS, protección de datos personales](https://www.gob.pe/institucion/anpd/normas-legales/6554453-16-2024-jus)
 - [NIST AI RMF 1.0](https://airc.nist.gov/RMF)
-- [Ley 29733. Perú](https://www.leyes.congreso.gob.pe/Documentos/Leyes/29733.pdf)
-- [SBS. Circular de Seguros](https://www.sbs.gob.pe/regulacion/seguros)
-- [OWASP Top 10 LLM 2025](https://owasp.org/www-project-top-10-for-large-language-model-applications/)

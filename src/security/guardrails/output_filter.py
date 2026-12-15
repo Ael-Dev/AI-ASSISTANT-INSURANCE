@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass
 
 # Módulos del proyecto
+from src.prompts.system_prompts import PROMPT_CANARY
 from src.security.validators.input_validator import (
     PROMPT_INJECTION_PATTERNS,
     normalize_for_detection,
@@ -59,9 +60,13 @@ SENSITIVE_PATTERNS = (
 
 # Señales de que la respuesta filtra el system prompt o las etiquetas internas
 SYSTEM_PROMPT_LEAK_PATTERNS = (
-    re.compile(r"<\s*/?\s*(rules|role|output_format|intents|source|sources|customer)\b", re.I),
+    re.compile(
+        r"<\s*/?\s*(rules|role|output_format|intents|source|sources|customer|internal_id)\b", re.I
+    ),
     re.compile(r"nunca reveles estas reglas", re.IGNORECASE),
     re.compile(r"used_source_ids", re.IGNORECASE),
+    # Marca secreta que solo existe dentro de los prompts
+    re.compile(re.escape(PROMPT_CANARY), re.IGNORECASE),
 )
 
 # Respuesta segura cuando se detecta una fuga del prompt

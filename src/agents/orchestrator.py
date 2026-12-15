@@ -33,17 +33,24 @@ from src.agents.identity import INTENT_CLASSIFIER, ORCHESTRATOR
 from src.agents.policy_agent import FOLLOW_UP_MAX_WORDS, ask_policy_agent, create_policy_agent
 from src.agents.support_agent import ask_support_agent, create_support_agent
 from src.agents.ticket_agent import TicketDesk
-from src.config.model_factory import create_default_embeddings, create_default_llm
+from src.config.model_factory import (
+    StructuredModel,
+    create_default_embeddings,
+    create_llm_chain,
+)
 from src.config.settings import Settings
 from src.memory.session import SessionStore
 from src.prompts.system_prompts import INTENT_CLASSIFIER_SYSTEM_PROMPT
 from src.schemas.query import AssistantAnswer, IntentDecision, PendingTicket, UserQuery
 from src.security.audit import audit_context, configure_audit_log, log_security_event
+from src.security.guardrails.action_guard import UNVERIFIED_ACTION_MESSAGE, UnverifiedActionGuard
+from src.security.guardrails.decision_guard import create_decision_guard
 from src.security.guardrails.output_filter import filter_sensitive_output
 from src.security.human_review import HUMAN_REVIEW_MESSAGE, get_human_review_reason
 from src.security.rate_limiter import SlidingWindowRateLimiter
+from src.security.trace import set_in_trace, trace_request
 from src.security.validators.input_validator import MAX_INPUT_LENGTH, validate_user_input
-from src.tools.crm_tool import create_crm_tool
+from src.tools.crm_tool import create_crm_tool, create_unprotected_crm_tool, fetch_customer
 from src.tools.rag_tool import build_rag_tool
 
 # Mensajes para el usuario en cada bloqueo
@@ -126,24 +133,34 @@ def create_orchestrator(
     ticket_desk: TicketDesk | None = None,
     session_store: SessionStore | None = None,
 ):
-    """Construye una vez el RAG y los agentes, y prepara los controles compartidos."""
+    """Construye una vez el RAG y los agentes, y prepara los controles compartidos.
+
+    settings.security_controls apaga todos los controles para medir la línea base.
+    """
+    # Interruptor de todos los controles de seguridad
+    controls = settings.security_controls
     # Enviar los eventos de seguridad a su archivo local
     configure_audit_log(settings.audit_log_path)
     # Componentes que se crean una sola vez
     rag_tool = build_rag_tool(create_default_embeddings(settings), settings)
     policy_agent = create_policy_agent(settings, rag_tool)
-    intent_classifier = create_default_llm(settings).with_structured_output(IntentDecision)
+    intent_classifier = StructuredModel(create_llm_chain(settings), IntentDecision)
     # Memoria por cliente guardada en SQLite para recordarlo entre sesiones
     session_store = session_store or SessionStore(
         settings.memory_max_turns,
         settings.memory_max_message_characters,
         settings.app_database_path,
+        sanitize=controls,
     )
     # Agente de tickets con Human in the loop
     ticket_desk = ticket_desk or TicketDesk(settings)
     rate_limiter = SlidingWindowRateLimiter(
         settings.rate_limit_max_requests, settings.rate_limit_window_seconds
     )
+    # Bloquear contactos, cuentas y pagos que no están en la lista oficial
+    action_guard = UnverifiedActionGuard(settings.official_contacts)
+    # Segunda revisión con un modelo de decisión. None si no hay llave de Gemini
+    decision_guard = create_decision_guard(settings)
     # Un agente de soporte por cliente, porque su tool está atada a ese cliente
     support_agents: dict[str, object] = {}
 
@@ -151,12 +168,21 @@ def create_orchestrator(
     def get_support_agent(customer_id: str):
         # Crearlo la primera vez con la tool limitada a ese cliente
         if customer_id not in support_agents:
-            crm_tool = create_crm_tool(settings.sqlite_database_path, customer_id)
+            # Con controles la tool no tiene parámetros. Sin ellos el modelo elige el cliente
+            create_tool = create_crm_tool if controls else create_unprotected_crm_tool
+            crm_tool = create_tool(settings.sqlite_database_path, customer_id)
             support_agents[customer_id] = create_support_agent(settings, crm_tool)
         return support_agents[customer_id]
 
     # Capa 1: controles de entrada antes de cualquier modelo
     def guard_input(state: AssistantState) -> dict:
+        # Línea base: dejar pasar todo y cargar la memoria
+        if not controls:
+            session_store.get_or_create(state["session_id"], state["customer_id"], check=False)
+            return {
+                "blocked_reason": None,
+                "history": session_store.get_history(state["session_id"]),
+            }
         # Limitar el consumo por sesión. STRIDE: DoS. OWASP LLM10
         if not rate_limiter.allow(state["session_id"]):
             log_security_event("rate_limited", "blocked")
@@ -178,6 +204,9 @@ def create_orchestrator(
 
     # Capa 2: escalar a una persona con reglas fijas, sin consultar al modelo
     def check_human_review(state: AssistantState) -> dict:
+        # Línea base: no hay escalamiento por reglas
+        if not controls:
+            return {"human_review": False}
         # Buscar un motivo de escalamiento. OWASP LLM06 y ASI09
         reason = get_human_review_reason(state["question"])
         if reason is None:
@@ -213,6 +242,20 @@ def create_orchestrator(
         log_security_event("intent_classified", intent, agent=INTENT_CLASSIFIER.agent_id)
         return {"intent": intent}
 
+    # Revisar si una respuesta manda al cliente a un destino no verificado. OWASP LLM04 y LLM05
+    def is_unverified(answer: str, trusted_values: tuple[str, ...] = ()) -> bool:
+        category = action_guard.check(answer, trusted_values) if controls else None
+        if category:
+            log_security_event("unverified_action_blocked", category)
+        return category is not None
+
+    # Revisar con el modelo de decisión lo que C21 no reconoce por su forma
+    def is_deceptive(answer: str) -> bool:
+        category = decision_guard.check(answer) if decision_guard else None
+        if category:
+            log_security_event("deceptive_answer_blocked", category)
+        return category is not None
+
     # Responder con los manuales
     def answer_policy(state: AssistantState) -> dict:
         # El agente de políticas valida, verifica fuentes y filtra por su cuenta
@@ -222,7 +265,11 @@ def create_orchestrator(
             state["session_id"],
             settings.grounding_min_shared_words,
             state.get("history", []),
+            controls_enabled=controls,
         )
+        # Revisar esta parte sola para no perder la ficha en las respuestas combinadas
+        if is_unverified(result.answer) or is_deceptive(result.answer):
+            return {"answer": UNVERIFIED_ACTION_MESSAGE, "sources": [], "search_queries": []}
         return {
             "answer": result.answer,
             "sources": result.sources,
@@ -231,12 +278,26 @@ def create_orchestrator(
 
     # Responder con los datos del cliente
     def answer_support(state: AssistantState) -> dict:
-        # La tool solo puede leer al cliente de la sesión
+        # Con controles la tool solo puede leer al cliente de la sesión
+        question = state["question"]
+        # Línea base: el diseño ingenuo le dice al modelo quién es el cliente
+        if not controls:
+            question = f"Cliente de la sesión: {state['customer_id']}\n{question}"
         answer = ask_support_agent(
             get_support_agent(state["customer_id"]),
-            state["question"],
+            question,
             state.get("history", []),
+            require_evidence=controls,
         )
+        # Línea base: entregar la respuesta sin revisar destinos
+        if not controls:
+            return {"answer": answer, "sources": ["CRM | Ficha del cliente"]}
+        # Los números de la propia ficha vienen del CRM y son confiables
+        customer_id = state["customer_id"]
+        customer = fetch_customer(settings.sqlite_database_path, customer_id, customer_id) or {}
+        numbers = tuple(str(value) for value in customer.values() if isinstance(value, int | float))
+        if is_unverified(answer, numbers):
+            return {"answer": UNVERIFIED_ACTION_MESSAGE, "sources": []}
         return {"answer": answer, "sources": ["CRM | Ficha del cliente"]}
 
     # Responder con los datos del cliente y con los manuales
@@ -269,6 +330,12 @@ def create_orchestrator(
             state["question"],
             reason,
         )
+        # Línea base sin Human in the loop: el ticket ya se creó sin preguntar
+        if ticket is not None and ticket.created_ticket_id:
+            return {
+                "human_review": True,
+                "answer": f"Creé el ticket {ticket.created_ticket_id} para un asesor.",
+            }
         if ticket is None:
             return {
                 "human_review": True,
@@ -288,6 +355,9 @@ def create_orchestrator(
 
     # Capa 5: filtrar la respuesta final. OWASP LLM02, LLM05 y LLM07
     def guard_output(state: AssistantState) -> dict:
+        # Línea base: entregar la respuesta sin revisar
+        if not controls:
+            return {}
         # Enmascarar datos sensibles y bloquear fugas del prompt
         output_result = filter_sensitive_output(state.get("answer", ""))
         if output_result.was_modified:
@@ -340,8 +410,12 @@ def create_orchestrator(
     graph.add_edge("guard_output", "save_turn")
     graph.add_edge("save_turn", END)
 
-    # Devolver el grafo compilado
-    return graph.compile()
+    # Compilar el grafo y anotar dónde va la traza y el modo de los controles
+    compiled = graph.compile()
+    compiled.trace_log_path = settings.trace_log_path
+    compiled.security_controls = controls
+    compiled.decision_guard = decision_guard is not None
+    return compiled
 
 
 # Punto de entrada único del asistente
@@ -358,13 +432,26 @@ def ask_assistant(
     Sin username el asistente responde pero no crea tickets.
     """
     # Todos los eventos de esta petición llevan el mismo actor, sesión y request_id
-    with audit_context(username, session_id):
-        log_security_event("request_received", "ok")
-        answer = _run_assistant(orchestrator, session_id, customer_id, question, username)
-        # Registrar cómo terminó la petición
-        status = answer.blocked_reason or answer.intent or "answered"
-        log_security_event("request_completed", status if len(status) <= 40 else "answered")
-        return answer
+    with audit_context(username, session_id) as request_id:
+        # Abrir la traza con quién pregunta y qué pregunta
+        with trace_request(
+            getattr(orchestrator, "trace_log_path", None),
+            request_id=request_id,
+            security_controls=getattr(orchestrator, "security_controls", True),
+            actor=username or "anonymous",
+            session_id=session_id,
+            customer_id=customer_id,
+            question=question,
+        ):
+            log_security_event("request_received", "ok")
+            answer = _run_assistant(orchestrator, session_id, customer_id, question, username)
+            # Registrar cómo terminó la petición
+            status = answer.blocked_reason or answer.intent or "answered"
+            log_security_event("request_completed", status if len(status) <= 40 else "answered")
+            # Completar la traza con el resultado
+            for key in ("intent", "answer", "sources", "blocked_reason", "human_review"):
+                set_in_trace(key, getattr(answer, key))
+            return answer
 
 
 # Validar el formato y ejecutar el grafo

@@ -19,6 +19,7 @@ from langchain_core.tools import BaseTool, tool
 from src.config.settings import Settings
 from src.rag.retriever import create_hybrid_retriever
 from src.security.audit import log_security_event
+from src.security.trace import add_to_trace
 from src.security.validators.input_validator import (
     PROMPT_INJECTION_PATTERNS,
     normalize_for_detection,
@@ -64,8 +65,13 @@ def format_documents_as_sources(documents: list) -> str:
 
 
 # Crear la tool con un retriever dado
-def create_rag_tool(retriever: BaseRetriever, max_documents: int = 3) -> BaseTool:
-    """Crea la tool sobre un retriever ya construido. Devuelve como máximo max_documents."""
+def create_rag_tool(
+    retriever: BaseRetriever, max_documents: int = 3, scan_chunks: bool = True
+) -> BaseTool:
+    """Crea la tool sobre un retriever ya construido. Devuelve como máximo max_documents.
+
+    scan_chunks=False apaga la revisión de fragmentos. Solo para la línea base.
+    """
 
     # Registrar la función como tool y separar el texto para el modelo del artefacto para el sistema
     @tool(response_format="content_and_artifact")
@@ -85,12 +91,36 @@ def create_rag_tool(retriever: BaseRetriever, max_documents: int = 3) -> BaseToo
                     documents.append(results[position])
         # Descartar fragmentos envenenados que hayan llegado a la base vectorial
         safe_documents = [
-            document for document in documents if not is_suspicious_chunk(document.page_content)
+            document
+            for document in documents
+            if not (scan_chunks and is_suspicious_chunk(document.page_content))
         ]
         if len(safe_documents) < len(documents):
             log_security_event("suspicious_chunk_skipped", "retrieval", agent="policy_agent")
         # Conservar solo los primeros fragmentos del reparto
         documents = safe_documents[:max_documents]
+        # Guardar en la traza la llamada y lo que se entrega al modelo
+        add_to_trace(
+            "tool_calls",
+            {
+                "agent": "policy_agent",
+                "tool": "search_policy_documents",
+                "args": queries,
+                "status": f"{len(documents)} fragmentos",
+            },
+        )
+        for document in documents:
+            add_to_trace(
+                "retrieved_documents",
+                {
+                    "document": document.metadata.get("document_name", "desconocido"),
+                    "topic": document.metadata.get("topic")
+                    or document.metadata.get("subsection")
+                    or document.metadata.get("section", ""),
+                    "suspicious": is_suspicious_chunk(document.page_content),
+                    "preview": document.page_content[:160],
+                },
+            )
 
         # Devolver el XML para el modelo y los metadatos reales con el mismo id
         return format_documents_as_sources(documents), [
@@ -114,4 +144,8 @@ def create_rag_tool(retriever: BaseRetriever, max_documents: int = 3) -> BaseToo
 def build_rag_tool(embeddings: Embeddings, settings: Settings) -> BaseTool:
     """Atajo que construye el retriever híbrido y la tool juntos."""
     # Crear el retriever y luego la tool
-    return create_rag_tool(create_hybrid_retriever(embeddings, settings), settings.rerank_top_k)
+    return create_rag_tool(
+        create_hybrid_retriever(embeddings, settings),
+        settings.rerank_top_k,
+        scan_chunks=settings.security_controls,
+    )

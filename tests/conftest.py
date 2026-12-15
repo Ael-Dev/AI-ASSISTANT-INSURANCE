@@ -17,4 +17,6 @@ def settings_for_tests(tmp_path) -> Settings:
         chunk_overlap=50,
         # Evitar descargar el modelo reranker en las pruebas
         rerank_enabled=False,
+        # Nunca llamar a Gemini en las pruebas
+        google_api_key="",
     )

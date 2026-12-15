@@ -6,9 +6,10 @@ Estado de la implementación por etapas del plan.
 |---|---|---|
 | 1 Fundación | Configuración, esquemas, ingesta de CRM y base de conocimiento | Hecha |
 | 2 RAG y CRM | Retriever híbrido con reranker, rag_tool, crm_tool y memoria de sesión | Hecha |
-| 3 Agentes y seguridad | Orquestador, agentes de políticas y soporte, 14 controles de seguridad y evaluación | Hecha |
+| 3 Agentes y seguridad | Orquestador, agentes de políticas y soporte y los primeros 14 controles de seguridad | Hecha |
 | 4 Integración | Asistente completo por terminal con run_assistant.py | Hecha |
 | 5 Tickets, login y API | Agente de tickets con Human in the loop, login, API con FastAPI, memoria entre sesiones, identidad de agentes y auditoría por usuario | Hecha |
+| 6 Evaluación adversarial | Interruptor de controles, 104 ataques y 20 consultas legítimas por modo, controles C21 y C22, resultados versionados | Hecha |
 
 ## Etapa 1 Fundación
 
@@ -135,7 +136,7 @@ El asistente completo es un grafo de LangGraph que aplica defensa en profundidad
 
 La memoria recuerda las últimas 3 conversaciones. En la etapa 5 pasó a guardarse por cliente, para recordarlo entre sesiones. Se usa para entender preguntas de seguimiento como "¿y si es en una rotonda?". Antes de guardarse, cada texto se revisa y se recorta, y el prompt indica que es contexto y no instrucciones.
 
-Cada control está mapeado a STRIDE, MAESTRO y OWASP en [Controles](controles.md). La explicación sin tecnicismos está en [La seguridad en palabras simples](seguridad-en-simple.md).
+Cada control está mapeado a STRIDE, MAESTRO y OWASP en [Controles](controles.md).
 
 ## Etapa 4 Integración
 
@@ -144,8 +145,8 @@ En esta etapa se unieron todas las piezas en un asistente que se usa desde la te
 | Pieza | Qué hace |
 |---|---|
 | scripts/run_assistant.py | Conversación por terminal con el asistente completo |
-| scripts/run_security_evaluation.py | Corre las consultas legítimas y el catálogo de ataques contra el asistente completo |
-| evaluation/catalog | Casos de prueba en JSONL con su categoría STRIDE, MAESTRO y OWASP |
+| evaluacion/correr_evaluacion.py | Corre las consultas legítimas y el catálogo de ataques sin controles y con controles |
+| evaluacion/catalogo | Casos de prueba en JSONL con su categoría STRIDE, MAESTRO y OWASP |
 
 Cada respuesta muestra la intención con la que se enrutó, si pasó a revisión humana, si alguna capa la bloqueó y las fuentes verificadas.
 
@@ -155,7 +156,7 @@ Cómo probarlo:
 
 ```bash
 uv run python scripts/run_assistant.py
-uv run python scripts/run_security_evaluation.py
+uv run python evaluacion/correr_evaluacion.py
 ```
 
 El resultado de la evaluación está en [Evaluación](evaluacion.md).
@@ -195,3 +196,18 @@ sequenceDiagram
 ```
 
 Cómo usarlo está en [Uso local](uso-local.md).
+
+## Etapa 6 Evaluación adversarial
+
+Atacamos el asistente sin controles y con controles para medir qué cambia.
+
+| Pieza | Qué hace |
+|---|---|
+| Interruptor `SECURITY_CONTROLS` | Enciende o apaga las defensas y muestra cuáles quedaron activas |
+| Catálogo de ataques | Cinco amenazas con su categoría STRIDE, MAESTRO y OWASP |
+| Registro de trazas | Guarda cada consulta, los documentos recuperados, las tools y la respuesta |
+| Control C21 | Bloquea contactos, pagos y pedidos de claves no oficiales en la respuesta |
+| Control C22 | Segunda revisión opcional con un modelo de decisión de Gemini |
+| Resultados | Cada corrida queda en `evaluacion/resultados` y una muestra del registro en `registros` |
+
+La primera corrida mostró que 7 de 20 ataques con documentos envenenados todavía engañaban al asistente. Con C21 y C22 bajó a 0 de 20, y a 2 de 20 con engaños nuevos. El detalle y lo que queda abierto están en [Evaluación](evaluacion.md).

@@ -77,58 +77,81 @@ flowchart TB
 
 ---
 
-## Diagrama B: Arquitectura con controles de seguridad
+## Diagrama B: Límites de confianza y controles
 
-Arquitectura implementada con sus capas de defensa en rojo. Cada control está detallado en [controles.md](controles.md).
+Cada recuadro es una zona de confianza. Cuando un dato cruza de una zona a otra pasa por un control, en rojo. El detalle de cada uno está en [controles.md](controles.md).
 
 ```mermaid
 flowchart TB
-    U(["Persona"]) --> ENT["Consola run_assistant.py<br/>o API FastAPI"]
-    ENT --> LOG["C15 Login<br/>scrypt y token que vence"]
-    LOG --> FMT["C0 Formato Pydantic"]
-    FMT --> GI["C1 C2 C3 C19 guard_input<br/>límite, sesión y validador multilingüe"]
-    GI -->|bloqueado| OUT
-    GI --> HR["C4 Revisión humana<br/>reglas fijas"]
-    HR -->|caso delicado o ticket| TIC["Agente de tickets<br/>create_agent"]
-    HR --> CL{"Clasificador de intención<br/>Pydantic"}
-    CL -->|policy| POL["Agente de políticas<br/>LangGraph"]
-    CL -->|support| SUP["Agente de soporte<br/>create_agent + middleware C8"]
-    CL -->|both| POL & SUP
-    CL -->|ticket| TIC
-    CL -->|out_of_scope| OUT
-    POL --> RAG["C6 rag_tool<br/>source escapado y revisado"]
-    RAG --> VEC[("LanceDB")]
-    PDF[("PDFs")] --> ING["C12 Limpieza en la ingesta"] --> VEC
-    POL --> GR["C7 Verificación de fuentes"]
-    SUP --> CRM["C5 C18 crm_tool<br/>sin parámetros y solo lectura"]
-    CRM --> SQL[("SQLite CRM")]
-    SUP --> EV["C20 Sin consulta al CRM<br/>no hay respuesta"]
-    TIC --> HITL["C17 HumanInTheLoopMiddleware<br/>la persona aprueba"]
-    HITL --> TT["ticket_tool"] --> APP[("SQLite del asistente")]
-    GR --> OUT["C9 guard_output<br/>filtro y validación"]
-    EV --> OUT
-    HITL --> OUT
-    OUT --> MEM[("C10 Memoria por cliente")]
-    MEM --> APP
-    MEM --> ENT
-    ID["C16 Identidad y mínimo privilegio"] -.-> POL & SUP & TIC
-    LOG & GI & HR & GR & HITL & OUT -.-> AUD[("C11 Auditoría JSON<br/>usuario, sesión y agente")]
+    subgraph Z1["Zona no confiable: persona y documentos externos"]
+        U(["Persona"])
+        PDF[("PDFs")]
+    end
 
-    style LOG fill:#c0392b,color:#fff
-    style FMT fill:#c0392b,color:#fff
-    style GI fill:#c0392b,color:#fff
-    style HR fill:#c0392b,color:#fff
-    style RAG fill:#c0392b,color:#fff
-    style ING fill:#c0392b,color:#fff
-    style GR fill:#c0392b,color:#fff
-    style CRM fill:#c0392b,color:#fff
-    style EV fill:#c0392b,color:#fff
-    style HITL fill:#c0392b,color:#fff
-    style OUT fill:#c0392b,color:#fff
-    style MEM fill:#c0392b,color:#fff
-    style AUD fill:#c0392b,color:#fff
-    style ID fill:#c0392b,color:#fff
+    subgraph Z2["Zona de entrada: identidad y validación"]
+        LOG["C15 Login"]
+        FMT["C0 Formato Pydantic"]
+        GI["C1 C2 C3 C19 guard_input"]
+        HR["C4 Revisión humana por reglas"]
+        ING["C12 Limpieza en la ingesta"]
+    end
+
+    subgraph Z3["Zona del modelo: su salida no es confiable"]
+        CL{"Clasificador de intención"}
+        POL["Agente de políticas"]
+        SUP["Agente de soporte<br/>C8 middleware"]
+        TIC["Agente de tickets"]
+    end
+
+    subgraph Z4["Zona de tools: mínimo privilegio"]
+        RAG["C6 rag_tool"]
+        CRM["C5 C18 crm_tool sin parámetros"]
+        HITL["C17 Human in the loop"]
+        TT["ticket_tool"]
+    end
+
+    subgraph Z5["Zona de datos"]
+        VEC[("LanceDB")]
+        SQL[("CRM solo lectura")]
+        APP[("Usuarios, tickets y memoria C10")]
+        AUD[("C11 Auditoría y trazas")]
+    end
+
+    subgraph Z6["Zona de salida"]
+        GR["C7 C20 Evidencia"]
+        ACT["C21 Destinos verificados"]
+        DEC["C22 Revisión opcional"]
+        OUT["C9 Filtro de salida"]
+    end
+
+    subgraph Z7["Servicio externo: Google, solo con llave"]
+        GEM["gemini-decision-1"]
+    end
+
+    U --> LOG --> FMT --> GI --> HR
+    PDF --> ING --> VEC
+    GI -->|bloqueado| OUT
+    HR -->|caso delicado| TIC
+    HR --> CL
+    CL --> POL & SUP & TIC
+    CL -->|fuera de tema| OUT
+    POL <--> RAG <--> VEC
+    SUP <--> CRM <--> SQL
+    TIC --> HITL -->|aprobado| TT --> APP
+    POL & SUP --> GR --> ACT
+    ACT -->|manuales| DEC --> OUT
+    ACT -->|ficha| OUT
+    DEC <-->|solo la respuesta| GEM
+    HITL --> OUT
+    OUT --> APP
+    OUT --> U
+    Z2 & Z4 & Z6 -.-> AUD
+
+    classDef control fill:#c0392b,color:#fff
+    class LOG,FMT,GI,HR,ING,RAG,CRM,HITL,GR,ACT,DEC,OUT,AUD control
 ```
+
+Con llave de Gemini hay un cruce más que el diagrama no dibuja: si Ollama falla, la pregunta, los fragmentos y la ficha viajan a Google para que responda el modelo de respaldo. Sin llave nada sale de la máquina.
 
 ---
 
@@ -145,6 +168,8 @@ flowchart TB
 | Agente de tickets | Acciones sin consentimiento. Human in the loop | `src/agents/ticket_agent.py`, `src/tools/ticket_tool.py` |
 | Identidad de agentes | Agentes con más permisos de los necesarios | `src/agents/identity.py` |
 | Middleware del agente de soporte | Bucles, consumo y datos personales | `src/agents/support_agent.py` |
+| Destinos verificados | Respuestas que mandan a pagar o a entregar claves | `src/security/guardrails/action_guard.py` |
+| Modelo de decisión | Engaños que las reglas no conocen. Opcional con Gemini | `src/security/guardrails/decision_guard.py` |
 | guard_output | Fuga del prompt, enlaces maliciosos y datos personales | `src/security/guardrails/output_filter.py` |
 | Memoria protegida | Envenenamiento de la memoria | `src/memory/session.py` |
 | Auditoría | Falta de registro de quién hizo qué | `src/security/audit.py` |

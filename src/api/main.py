@@ -59,7 +59,11 @@ def create_app(
     # Cargar los componentes al iniciar y liberarlos al cerrar
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        services = services_factory(settings or get_settings())
+        active_settings = settings or get_settings()
+        # La línea base sin defensas es solo para la evaluación, nunca para atender clientes
+        if not active_settings.security_controls:
+            raise RuntimeError("La API no arranca con SECURITY_CONTROLS=false")
+        services = services_factory(active_settings)
         # Mostrar la clave generada una sola vez si no se configuró en el .env
         if services.generated_password:
             print(

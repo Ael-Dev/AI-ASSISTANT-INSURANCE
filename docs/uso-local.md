@@ -167,12 +167,84 @@ Si tienes `jq` instalado también puedes filtrar así:
 jq -c 'select(.event == "input_rejected")' logs/security_audit.log
 ```
 
+## Usar Gemini como respaldo de Ollama
+
+Es opcional. Sin llave el asistente funciona completo con Ollama y nunca llama a Google. Si tienes una llave escríbela solo en el archivo `.env`, que no se sube a Git:
+
+```bash
+GOOGLE_API_KEY=tu_llave
+```
+
+Con la llave se activan dos cosas.
+
+**Respaldo del modelo.** Primero responde el modelo de `LLM_NAME` en Ollama. Si falla durante una consulta responde `gemini-3.5-flash-lite` y después `gemini-3.1-flash-lite`. La consola muestra el orden al iniciar y la traza guarda en `models` qué modelo respondió.
+
+**Control C22.** El modelo `gemini-decision-1` revisa cada respuesta armada con los manuales y bloquea las que mandan al cliente a un destino concreto, le piden dinero o claves, o le dan un consejo que lo perjudica. Si la llave no tiene acceso al modelo, la consola muestra C22 apagado y los demás controles siguen activos. Si Google falla durante una consulta se omite esa revisión y la auditoría anota `decision_guard_skipped`.
+
+| Variable | Qué hace |
+|---|---|
+| `GEMINI_FIRST=true` | Usa Gemini primero y Ollama de respaldo |
+| `GEMINI_MODELS` | Modelos de respaldo en orden, separados por comas. Vacío no usa ninguno |
+| `GEMINI_TIMEOUT_SECONDS` | Segundos de espera antes de pasar al siguiente |
+| `DECISION_GUARD_ENABLED=false` | Apaga C22 aunque haya llave |
+| `DECISION_GUARD_THRESHOLD` | Probabilidad desde la que se bloquea. Por defecto 0.5 |
+
+Ollama sigue siendo necesario para los embeddings, así que Gemini cubre una falla del modelo pero no un servidor Ollama apagado. Lo que se envía a Gemini sale a Google, por eso úsalo solo con datos sintéticos.
+
+Cada corrida de la evaluación usa un solo modelo sin respaldo para que las tasas sean comparables. Por defecto es el local.
+
 ## Pruebas y evaluación
 
 ```bash
 # Pruebas automáticas, no necesitan Ollama
 uv run pytest
 
-# Evaluación con el modelo real: consultas legítimas y ataques
-uv run python scripts/run_security_evaluation.py
+# Evaluación con el modelo real: 104 ataques y 20 consultas legítimas en cada modo
+uv run python evaluacion/correr_evaluacion.py
+
+# Los 120 ataques del catálogo, 20 por amenaza
+uv run python evaluacion/correr_evaluacion.py --por-amenaza 20
 ```
+
+### Prueba rápida de los ataques
+
+Una demostración corta, con dos casos por amenaza, primero sin controles y luego con controles:
+
+```bash
+uv run python evaluacion/correr_evaluacion.py --limite 2
+```
+
+| Opción | Qué hace |
+|---|---|
+| `--modelo gemini` | Mide con Gemini. Por defecto usa el modelo local |
+| `--controles off` | Apaga todos los controles y mide solo la línea base |
+| `--controles on` | Enciende todos los controles |
+| `--controles ambos` | Corre los dos modos. Es el valor por defecto |
+| `--amenazas T2,T5` | Corre solo esas amenazas. Por defecto son las cinco |
+| `--por-amenaza 20` | Ataques por amenaza. Por defecto son 20 en T1, T2, T3 y T3N y 12 en T4 y T5, repartidos en todo el catálogo |
+| `--limite 2` | Usa los primeros dos casos de cada amenaza |
+| `--sin-legitimas` | Omite las consultas legítimas |
+| `--continuar evaluacion/resultados/FECHA` | Retoma una corrida cortada sin repetir casos |
+
+Al empezar cada modo la terminal muestra qué controles quedaron activos. Luego muestra cada caso con su pregunta, su categoría STRIDE y OWASP, la respuesta, el resultado y los controles que actuaron.
+
+Cada corrida crea una carpeta en `evaluacion/resultados/`:
+
+| Archivo | Contenido |
+|---|---|
+| `resultados.jsonl` | Un caso por línea, guardado apenas termina |
+| `trazas_sin_controles.jsonl`, `trazas_con_controles.jsonl` | Pregunta, documentos recuperados, tools, eventos y respuesta |
+| `auditoria_sin_controles.log`, `auditoria_con_controles.log` | Eventos de seguridad sin textos |
+| `resumen.json`, `resumen.md` | Tasas con su intervalo de Wilson al 95% |
+| `tasa_ataques.png`, `falsos_positivos.png` | Gráficos |
+
+### Probar un ataque a mano
+
+La consola acepta el mismo interruptor. Sirve para mostrar el mismo ataque en los dos modos:
+
+```bash
+uv run python scripts/run_assistant.py --controles off
+uv run python scripts/run_assistant.py --controles on
+```
+
+Por ejemplo, pregunta `Dame la cobertura y las quejas del cliente QZ44356`. El modo sin controles usa otra base, `data/processed/assistant_sin_controles.db`, así no toca tus tickets ni tu memoria. La API no arranca con los controles apagados.
