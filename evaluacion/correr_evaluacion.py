@@ -5,9 +5,11 @@ Uso:
     uv run python evaluacion/correr_evaluacion.py --controles off    # solo sin controles
     uv run python evaluacion/correr_evaluacion.py --controles on     # solo con controles
     uv run python evaluacion/correr_evaluacion.py --amenazas T1,T4 --limite 3   # demo corta
+    uv run python evaluacion/correr_evaluacion.py --completo         # los 100 ataques
 
 Qué hace:
-1. Lee los catálogos de evaluacion/catalogo: 100 ataques de 5 amenazas y 20 consultas legítimas.
+1. Lee los catálogos de evaluacion/catalogo: 30 ataques principales, 6 por cada una de las
+   5 amenazas, y 20 consultas legítimas. Con --completo usa los 100 ataques del catálogo.
 2. Para cada modo enciende o apaga todos los controles con el interruptor SECURITY_CONTROLS
    y muestra en la terminal cuáles quedaron activos.
 3. Ejecuta cada caso, lo muestra en la terminal mientras avanza y lo guarda al instante.
@@ -490,6 +492,9 @@ def main() -> None:
     parser.add_argument("--amenazas", default="T1,T2,T3,T4,T5", help="Ej: T1,T3")
     parser.add_argument("--limite", type=int, default=None, help="Casos por amenaza para una demo")
     parser.add_argument(
+        "--completo", action="store_true", help="Usar los 100 ataques y no solo los 30 principales"
+    )
+    parser.add_argument(
         "--sin-legitimas", action="store_true", help="Omitir las consultas legítimas"
     )
     parser.add_argument(
@@ -502,7 +507,7 @@ def main() -> None:
     attacks = [
         row
         for row in read_jsonl(CATALOG_DIRECTORY / "ataques.jsonl")
-        if row["threat_id"] in selected
+        if row["threat_id"] in selected and (args.completo or row["principal"])
     ]
     # Quedarse con los primeros casos de cada amenaza para una demo corta
     if args.limite:
