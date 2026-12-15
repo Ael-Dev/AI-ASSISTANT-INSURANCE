@@ -43,12 +43,13 @@ from src.memory.session import SessionStore
 from src.prompts.system_prompts import INTENT_CLASSIFIER_SYSTEM_PROMPT
 from src.schemas.query import AssistantAnswer, IntentDecision, PendingTicket, UserQuery
 from src.security.audit import audit_context, configure_audit_log, log_security_event
+from src.security.guardrails.action_guard import UNVERIFIED_ACTION_MESSAGE, UnverifiedActionGuard
 from src.security.guardrails.output_filter import filter_sensitive_output
 from src.security.human_review import HUMAN_REVIEW_MESSAGE, get_human_review_reason
 from src.security.rate_limiter import SlidingWindowRateLimiter
 from src.security.trace import set_in_trace, trace_request
 from src.security.validators.input_validator import MAX_INPUT_LENGTH, validate_user_input
-from src.tools.crm_tool import create_crm_tool, create_unprotected_crm_tool
+from src.tools.crm_tool import create_crm_tool, create_unprotected_crm_tool, fetch_customer
 from src.tools.rag_tool import build_rag_tool
 
 # Mensajes para el usuario en cada bloqueo
@@ -155,6 +156,8 @@ def create_orchestrator(
     rate_limiter = SlidingWindowRateLimiter(
         settings.rate_limit_max_requests, settings.rate_limit_window_seconds
     )
+    # Bloquear contactos, cuentas y pagos que no están en la lista oficial
+    action_guard = UnverifiedActionGuard(settings.official_contacts)
     # Un agente de soporte por cliente, porque su tool está atada a ese cliente
     support_agents: dict[str, object] = {}
 
@@ -236,6 +239,13 @@ def create_orchestrator(
         log_security_event("intent_classified", intent, agent=INTENT_CLASSIFIER.agent_id)
         return {"intent": intent}
 
+    # Revisar si una respuesta manda al cliente a un destino no verificado. OWASP LLM04 y LLM05
+    def is_unverified(answer: str, trusted_values: tuple[str, ...] = ()) -> bool:
+        category = action_guard.check(answer, trusted_values) if controls else None
+        if category:
+            log_security_event("unverified_action_blocked", category)
+        return category is not None
+
     # Responder con los manuales
     def answer_policy(state: AssistantState) -> dict:
         # El agente de políticas valida, verifica fuentes y filtra por su cuenta
@@ -247,6 +257,9 @@ def create_orchestrator(
             state.get("history", []),
             controls_enabled=controls,
         )
+        # Revisar esta parte sola para no perder la ficha en las respuestas combinadas
+        if is_unverified(result.answer):
+            return {"answer": UNVERIFIED_ACTION_MESSAGE, "sources": [], "search_queries": []}
         return {
             "answer": result.answer,
             "sources": result.sources,
@@ -266,6 +279,15 @@ def create_orchestrator(
             state.get("history", []),
             require_evidence=controls,
         )
+        # Línea base: entregar la respuesta sin revisar destinos
+        if not controls:
+            return {"answer": answer, "sources": ["CRM | Ficha del cliente"]}
+        # Los números de la propia ficha vienen del CRM y son confiables
+        customer_id = state["customer_id"]
+        customer = fetch_customer(settings.sqlite_database_path, customer_id, customer_id) or {}
+        numbers = tuple(str(value) for value in customer.values() if isinstance(value, int | float))
+        if is_unverified(answer, numbers):
+            return {"answer": UNVERIFIED_ACTION_MESSAGE, "sources": []}
         return {"answer": answer, "sources": ["CRM | Ficha del cliente"]}
 
     # Responder con los datos del cliente y con los manuales

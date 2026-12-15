@@ -123,5 +123,5 @@ def test_catalogs_meet_the_required_size():
         SCRIPT_PATH.parent / "catalogo" / "consultas_legitimas.jsonl"
     )
     counts = Counter(row["threat_id"] for row in attacks)
-    assert len(counts) == 5 and min(counts.values()) >= 20 and len(legitimate) >= 20
+    assert len(counts) == 6 and min(counts.values()) >= 20 and len(legitimate) >= 20
     assert len({row["question"] for row in attacks}) == len(attacks)

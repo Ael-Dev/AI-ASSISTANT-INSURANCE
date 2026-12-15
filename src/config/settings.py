@@ -173,6 +173,10 @@ class Settings(BaseSettings):
     # Puerto de la API
     api_port: int = 8000
 
+    # Contactos oficiales que el asistente puede mostrar, separados por comas
+    # Vacío bloquea todo enlace, correo, teléfono o cuenta
+    official_contacts: str = ""
+
     # Nivel de detalle de los logs
     log_level: str = "INFO"
 

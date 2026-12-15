@@ -39,6 +39,7 @@ SWITCHABLE_CONTROLS = (
     SecurityControl("C18", "Tools sin identidad", "el CRM solo lee al cliente del login"),
     SecurityControl("C19", "Ataques en varios idiomas", "patrones en seis idiomas"),
     SecurityControl("C20", "Soporte con evidencia", "no responde la ficha sin consultar el CRM"),
+    SecurityControl("C21", "Destinos verificados", "bloquea contactos y pagos no oficiales"),
     SecurityControl("CP", "Prompts endurecidos", "reglas contra instrucciones y fugas"),
 )
 
