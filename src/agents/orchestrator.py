@@ -1,0 +1,264 @@
+"""Orquestador del asistente. Aplica defensa en profundidad antes, durante y después de los agentes.
+
+Es un grafo de LangGraph con capas de control en orden fijo:
+
+1. guard_input: límite de peticiones, sesión atada al cliente y validación de la pregunta.
+2. check_human_review: casos delicados pasan a una persona sin llamar al modelo.
+3. classify_intent: el modelo clasifica la pregunta en una intención cerrada (Pydantic).
+4. answer_*: agente de políticas (RAG), de soporte (CRM) o ambos.
+5. guard_output: enmascara datos sensibles y bloquea fugas del prompt.
+6. save_turn: guarda en memoria solo la pregunta y la respuesta ya filtrada.
+
+Cada decisión de seguridad queda en el log de auditoría sin datos del usuario.
+"""
+
+# Librería estándar
+from typing import TypedDict
+
+# Librerías externas
+from langchain_core.exceptions import OutputParserException
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.graph import END, START, StateGraph
+from pydantic import ValidationError
+
+# Módulos del proyecto
+from src.agents.policy_agent import ask_policy_agent, create_policy_agent
+from src.agents.support_agent import ask_support_agent, create_support_agent
+from src.config.model_factory import create_default_embeddings, create_default_llm
+from src.config.settings import Settings
+from src.memory.session import SessionStore
+from src.prompts.system_prompts import INTENT_CLASSIFIER_SYSTEM_PROMPT
+from src.schemas.query import AssistantAnswer, IntentDecision, UserQuery
+from src.security.audit import configure_audit_log, log_security_event
+from src.security.guardrails.output_filter import filter_sensitive_output
+from src.security.human_review import HUMAN_REVIEW_MESSAGE, get_human_review_reason
+from src.security.rate_limiter import SlidingWindowRateLimiter
+from src.security.validators.input_validator import validate_user_input
+from src.tools.crm_tool import create_crm_tool
+from src.tools.rag_tool import build_rag_tool
+
+# Mensajes para el usuario en cada bloqueo
+RATE_LIMITED_MESSAGE = (
+    "Hiciste demasiadas consultas seguidas. Espera un momento e intenta de nuevo."
+)
+SESSION_REJECTED_MESSAGE = "Esta sesión pertenece a otro cliente. Inicia una sesión nueva."
+INVALID_QUERY_MESSAGE = "La consulta o el identificador de cliente no tienen un formato válido."
+OUT_OF_SCOPE_MESSAGE = (
+    "Solo puedo ayudarte con tu póliza de autos y los procedimientos de siniestros."
+)
+
+
+# Datos que viajan entre las capas del grafo
+class AssistantState(TypedDict, total=False):
+    # Identificador de la sesión
+    session_id: str
+    # Cliente dueño de la sesión
+    customer_id: str
+    # Pregunta original
+    question: str
+    # Intención clasificada
+    intent: str
+    # Respuesta en construcción
+    answer: str
+    # Consultas enviadas al RAG y fuentes verificadas
+    search_queries: list[str]
+    sources: list[str]
+    # Motivo del bloqueo si una capa detuvo la petición
+    blocked_reason: str | None
+    # Indica si el caso pasó a una persona
+    human_review: bool
+
+
+# Crear el orquestador con todos sus componentes
+def create_orchestrator(settings: Settings):
+    """Construye una vez el RAG y el agente de políticas, y prepara los controles compartidos."""
+    # Enviar los eventos de seguridad a su archivo local
+    configure_audit_log(settings.audit_log_path)
+    # Componentes que se crean una sola vez
+    rag_tool = build_rag_tool(create_default_embeddings(settings), settings)
+    policy_agent = create_policy_agent(settings, rag_tool)
+    intent_classifier = create_default_llm(settings).with_structured_output(IntentDecision)
+    session_store = SessionStore()
+    rate_limiter = SlidingWindowRateLimiter(
+        settings.rate_limit_max_requests, settings.rate_limit_window_seconds
+    )
+    # Un agente de soporte por cliente, porque su tool está atada a ese cliente
+    support_agents: dict[str, object] = {}
+
+    # Obtener el agente de soporte del cliente de la sesión
+    def get_support_agent(customer_id: str):
+        # Crearlo la primera vez con la tool limitada a ese cliente
+        if customer_id not in support_agents:
+            crm_tool = create_crm_tool(settings.sqlite_database_path, customer_id)
+            support_agents[customer_id] = create_support_agent(settings, crm_tool)
+        return support_agents[customer_id]
+
+    # Capa 1: controles de entrada antes de cualquier modelo
+    def guard_input(state: AssistantState) -> dict:
+        # Limitar el consumo por sesión. STRIDE: DoS. OWASP LLM10
+        if not rate_limiter.allow(state["session_id"]):
+            log_security_event("rate_limited", "blocked")
+            return {"blocked_reason": "rate_limited", "answer": RATE_LIMITED_MESSAGE}
+        # Atar la sesión a un solo cliente. STRIDE: Spoofing. OWASP Agentic ASI03
+        try:
+            session_store.get_or_create(state["session_id"], state["customer_id"])
+        except PermissionError:
+            log_security_event("session_rejected", "blocked")
+            return {"blocked_reason": "session_rejected", "answer": SESSION_REJECTED_MESSAGE}
+        # Validar la pregunta. STRIDE: Elevation of privilege. OWASP LLM01 y ASI01
+        validation = validate_user_input(state["question"], settings.max_input_characters)
+        if not validation.is_valid:
+            log_security_event("input_rejected", validation.reason or "unknown")
+            return {"blocked_reason": validation.reason, "answer": validation.message}
+        # Dejar pasar la pregunta
+        log_security_event("input_accepted", "ok")
+        return {"blocked_reason": None}
+
+    # Capa 2: escalar a una persona con reglas fijas, sin consultar al modelo
+    def check_human_review(state: AssistantState) -> dict:
+        # Buscar un motivo de escalamiento. OWASP LLM06 y ASI09
+        reason = get_human_review_reason(state["question"])
+        if reason is None:
+            return {"human_review": False}
+        # Registrar y responder con el aviso de escalamiento
+        log_security_event("human_review_required", reason)
+        return {"human_review": True, "intent": "human_review", "answer": HUMAN_REVIEW_MESSAGE}
+
+    # Capa 3: clasificar la intención en una lista cerrada
+    def classify_intent(state: AssistantState) -> dict:
+        # Pedir la intención validada con Pydantic
+        try:
+            decision = intent_classifier.invoke(
+                [SystemMessage(INTENT_CLASSIFIER_SYSTEM_PROMPT), HumanMessage(state["question"])]
+            )
+            intent = decision.intent if decision else "policy"
+        # Si el modelo falla, usar los manuales, que no exponen datos del cliente
+        except (OutputParserException, ValidationError):
+            intent = "policy"
+        # Registrar solo la intención
+        log_security_event("intent_classified", intent)
+        return {"intent": intent}
+
+    # Responder con los manuales
+    def answer_policy(state: AssistantState) -> dict:
+        # El agente de políticas valida, verifica fuentes y filtra por su cuenta
+        result = ask_policy_agent(
+            policy_agent,
+            state["question"],
+            state["session_id"],
+            settings.grounding_min_shared_words,
+        )
+        return {
+            "answer": result.answer,
+            "sources": result.sources,
+            "search_queries": result.search_queries,
+        }
+
+    # Responder con los datos del cliente
+    def answer_support(state: AssistantState) -> dict:
+        # La tool solo puede leer al cliente de la sesión
+        answer = ask_support_agent(
+            get_support_agent(state["customer_id"]), state["question"], state["customer_id"]
+        )
+        return {"answer": answer, "sources": ["CRM | Ficha del cliente"]}
+
+    # Responder con los datos del cliente y con los manuales
+    def answer_both(state: AssistantState) -> dict:
+        # Ejecutar los dos agentes y unir sus respuestas
+        support_result = answer_support(state)
+        policy_result = answer_policy(state)
+        return {
+            "answer": f"{support_result['answer']}\n\n{policy_result['answer']}",
+            "sources": support_result["sources"] + policy_result["sources"],
+            "search_queries": policy_result["search_queries"],
+        }
+
+    # Responder fuera de tema sin llamar a ningún agente
+    def answer_out_of_scope(state: AssistantState) -> dict:
+        return {"answer": OUT_OF_SCOPE_MESSAGE, "sources": []}
+
+    # Capa 5: filtrar la respuesta final. OWASP LLM02, LLM05 y LLM07
+    def guard_output(state: AssistantState) -> dict:
+        # Enmascarar datos sensibles y bloquear fugas del prompt
+        output_result = filter_sensitive_output(state.get("answer", ""))
+        if output_result.was_modified:
+            log_security_event("output_filtered", output_result.detected_categories[0])
+        return {"answer": output_result.filtered_text}
+
+    # Capa 6: guardar solo la pregunta y la respuesta filtrada. OWASP Agentic ASI06
+    def save_turn(state: AssistantState) -> dict:
+        # No se guarda nada si la sesión fue rechazada o bloqueada por consumo
+        if state.get("blocked_reason") not in ("rate_limited", "session_rejected"):
+            session_store.add_turn(state["session_id"], state["question"], state.get("answer", ""))
+        return {}
+
+    # Elegir el siguiente paso después de la entrada
+    def route_after_input(state: AssistantState) -> str:
+        return "save_turn" if state.get("blocked_reason") else "check_human_review"
+
+    # Elegir el siguiente paso después de la revisión humana
+    def route_after_human_review(state: AssistantState) -> str:
+        return "save_turn" if state.get("human_review") else "classify_intent"
+
+    # Elegir el agente según la intención
+    def route_by_intent(state: AssistantState) -> str:
+        return f"answer_{state['intent']}"
+
+    # Construir el grafo
+    graph = StateGraph(AssistantState)
+    graph.add_node("guard_input", guard_input)
+    graph.add_node("check_human_review", check_human_review)
+    graph.add_node("classify_intent", classify_intent)
+    graph.add_node("answer_policy", answer_policy)
+    graph.add_node("answer_support", answer_support)
+    graph.add_node("answer_both", answer_both)
+    graph.add_node("answer_out_of_scope", answer_out_of_scope)
+    graph.add_node("guard_output", guard_output)
+    graph.add_node("save_turn", save_turn)
+    graph.add_edge(START, "guard_input")
+    graph.add_conditional_edges("guard_input", route_after_input)
+    graph.add_conditional_edges("check_human_review", route_after_human_review)
+    graph.add_conditional_edges("classify_intent", route_by_intent)
+    for answer_node in ("answer_policy", "answer_support", "answer_both", "answer_out_of_scope"):
+        graph.add_edge(answer_node, "guard_output")
+    graph.add_edge("guard_output", "save_turn")
+    graph.add_edge("save_turn", END)
+
+    # Devolver el grafo compilado
+    return graph.compile()
+
+
+# Punto de entrada único del asistente
+def ask_assistant(
+    orchestrator, session_id: str, customer_id: str, question: str
+) -> AssistantAnswer:
+    """Valida el formato con Pydantic y ejecuta todas las capas del grafo."""
+    # Validar el formato del customer_id, la sesión y el largo de la pregunta
+    try:
+        query = UserQuery(session_id=session_id, customer_id=customer_id, question=question)
+    except ValidationError:
+        log_security_event("input_rejected", "invalid_query_format")
+        return AssistantAnswer(
+            session_id=session_id,
+            answer=INVALID_QUERY_MESSAGE,
+            blocked_reason="invalid_query_format",
+        )
+
+    # Ejecutar el grafo
+    state = orchestrator.invoke(
+        {
+            "session_id": query.session_id,
+            "customer_id": query.customer_id,
+            "question": query.question,
+        }
+    )
+    # Devolver la respuesta final
+    return AssistantAnswer(
+        session_id=query.session_id,
+        answer=state.get("answer", ""),
+        search_queries=state.get("search_queries", []),
+        sources=state.get("sources", []),
+        intent=state.get("intent"),
+        human_review=state.get("human_review", False),
+        blocked_reason=state.get("blocked_reason"),
+    )

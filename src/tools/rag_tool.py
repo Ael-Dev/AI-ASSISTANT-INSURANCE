@@ -77,6 +77,8 @@ def create_rag_tool(retriever: BaseRetriever, max_documents: int = 3) -> BaseToo
                 "topic": document.metadata.get("topic")
                 or document.metadata.get("subsection")
                 or document.metadata.get("section", ""),
+                # Texto del fragmento para verificar la respuesta. No se envía al modelo
+                "content": document.page_content,
             }
             for position, document in enumerate(documents, start=1)
         ]

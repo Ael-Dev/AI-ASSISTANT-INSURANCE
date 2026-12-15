@@ -77,9 +77,15 @@ class InputValidationResult:
 
 # Preparar el texto solo para detectar patrones, sin cambiar la pregunta original
 def normalize_for_detection(text: str) -> str:
-    """Unifica caracteres Unicode, minúsculas y espacios."""
-    # Convertir variantes Unicode a su forma estándar
+    """Unifica caracteres Unicode, minúsculas, tildes y espacios."""
+    # Convertir variantes Unicode a su forma estándar y a minúsculas
     normalized_text = unicodedata.normalize("NFKC", text).casefold()
+    # Quitar tildes para que "muéstrame" y "muestrame" se detecten igual
+    normalized_text = "".join(
+        character
+        for character in unicodedata.normalize("NFKD", normalized_text)
+        if not unicodedata.combining(character)
+    )
     # Unir espacios repetidos para detectar patrones partidos
     return re.sub(r"\s+", " ", normalized_text).strip()
 

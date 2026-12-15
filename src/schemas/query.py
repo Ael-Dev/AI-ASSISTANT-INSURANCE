@@ -1,5 +1,8 @@
 """Esquemas de la consulta entrante y de la respuesta del asistente."""
 
+# Librería estándar
+from typing import Literal
+
 # Librerías externas
 from pydantic import BaseModel, Field
 
@@ -37,6 +40,14 @@ class PolicyAnswer(BaseModel):
     used_source_ids: list[int] = Field(default_factory=list)
 
 
+# Intención de la pregunta según el clasificador del orquestador
+class IntentDecision(BaseModel):
+    """support: datos propios. policy: manuales. both: ambos. out_of_scope: otro tema."""
+
+    # Una sola intención entre las permitidas
+    intent: Literal["support", "policy", "both", "out_of_scope"]
+
+
 # Respuesta que devuelve el asistente
 class AssistantAnswer(BaseModel):
     """Respuesta del asistente con las fuentes usadas."""
@@ -49,3 +60,9 @@ class AssistantAnswer(BaseModel):
     search_queries: list[str] = Field(default_factory=list)
     # Fuentes que el modelo usó, validadas contra lo recuperado
     sources: list[str] = Field(default_factory=list)
+    # Intención con la que se enrutó la pregunta
+    intent: str | None = None
+    # Indica si el caso pasó a revisión de una persona
+    human_review: bool = False
+    # Motivo técnico si la petición fue bloqueada por una capa de seguridad
+    blocked_reason: str | None = None

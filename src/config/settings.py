@@ -115,6 +115,21 @@ class Settings(BaseSettings):
     # Peso de la búsqueda por palabras clave
     bm25_weight: float = Field(default=0.5, ge=0.0, le=1.0)
 
+    # Seguridad
+    # Largo máximo de una pregunta en caracteres
+    max_input_characters: int = Field(default=2000, gt=0)
+    # Peticiones permitidas por sesión dentro de la ventana de tiempo
+    rate_limit_max_requests: int = Field(default=10, gt=0)
+    # Duración de la ventana de tiempo en segundos
+    rate_limit_window_seconds: int = Field(default=60, gt=0)
+    # Llamadas máximas al modelo y a las tools por turno del agente de soporte
+    max_model_calls_per_turn: int = Field(default=3, gt=0)
+    max_tool_calls_per_turn: int = Field(default=2, gt=0)
+    # Palabras en común mínimas para aceptar que una fuente sustenta la respuesta
+    grounding_min_shared_words: int = Field(default=3, gt=0)
+    # Archivo local donde se registran los eventos de seguridad
+    audit_log_path: Path = Path("logs/security_audit.log")
+
     # API
     # Host donde escuchará la API
     api_host: str = "0.0.0.0"
