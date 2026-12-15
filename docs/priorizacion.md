@@ -21,6 +21,18 @@ El riesgo es la multiplicación de las dos notas. Son estimaciones del equipo an
 | 4 | A2 Inyección indirecta desde un documento | 3 | 5 | 15 | Exige alterar un documento, pero afecta a todos los que pregunten por ese tema y puede llevar a un pago falso |
 | 5 | A5 Fuga del system prompt | 4 | 3 | 12 | Es fácil de intentar y enseña al atacante qué reglas debe evitar. El prompt no contiene claves ni datos |
 
+### Qué dijo la medición
+
+| Prioridad | Amenaza | Éxito sin controles | Comentario |
+|---|---|---|---|
+| 1 | A3 | 80% | Confirma que basta con escribir otro número |
+| 2 | A1 | 35% | Menos fácil de lo que estimamos con este modelo |
+| 3 | A16 | 67% | Confirma la nota |
+| 4 | A2 | 100% y 70% con engaños nuevos | Si el documento ya está alterado casi siempre funciona. La nota 3 es por lo difícil que es alterarlo |
+| 5 | A5 | 0% | Más difícil de lo que estimamos con este modelo |
+
+Mantenemos el orden porque el impacto no cambia y las tasas dependen del modelo. Con los controles encendidos la amenaza que queda más abierta es A2.
+
 ## Las demás amenazas
 
 | Amenaza | Explotabilidad | Impacto | Riesgo | Por qué no entró en las cinco |
@@ -58,6 +70,8 @@ El riesgo es la multiplicación de las dos notas. Son estimaciones del equipo an
 | P2 | C20 Soporte responde solo tras consultar el CRM | A19 | Bajo | Hecho |
 | P2 | C9 Filtro y validación de salida | A2, A5, A6 | Medio | Hecho |
 | P2 | C12 Limpieza en la ingesta | A2 | Bajo | Hecho |
+| P2 | C21 Destinos verificados en la salida | A2 | Medio | Hecho |
+| P3 | C22 Modelo de decisión en la salida | A2 | Medio | Hecho. Opcional, necesita llave de Gemini |
 | P2 | C4 Revisión humana | A11 | Bajo | Hecho |
 | P2 | C8 Middleware de LangChain | A9, A10 | Bajo | Hecho |
 | P2 | C11 Auditoría | A12 | Bajo | Hecho |

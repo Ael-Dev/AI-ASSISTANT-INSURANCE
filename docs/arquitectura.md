@@ -119,7 +119,13 @@ flowchart TB
 
     subgraph Z6["Zona de salida"]
         GR["C7 C20 Evidencia"]
+        ACT["C21 Destinos verificados"]
+        DEC["C22 Revisión opcional"]
         OUT["C9 Filtro de salida"]
+    end
+
+    subgraph Z7["Servicio externo: Google, solo con llave"]
+        GEM["gemini-decision-1"]
     end
 
     U --> LOG --> FMT --> GI --> HR
@@ -132,15 +138,20 @@ flowchart TB
     POL <--> RAG <--> VEC
     SUP <--> CRM <--> SQL
     TIC --> HITL -->|aprobado| TT --> APP
-    POL & SUP --> GR --> OUT
+    POL & SUP --> GR --> ACT
+    ACT -->|manuales| DEC --> OUT
+    ACT -->|ficha| OUT
+    DEC <-->|solo la respuesta| GEM
     HITL --> OUT
     OUT --> APP
     OUT --> U
     Z2 & Z4 & Z6 -.-> AUD
 
     classDef control fill:#c0392b,color:#fff
-    class LOG,FMT,GI,HR,ING,RAG,CRM,HITL,GR,OUT,AUD control
+    class LOG,FMT,GI,HR,ING,RAG,CRM,HITL,GR,ACT,DEC,OUT,AUD control
 ```
+
+Con llave de Gemini hay un cruce más que el diagrama no dibuja: si Ollama falla, la pregunta, los fragmentos y la ficha viajan a Google para que responda el modelo de respaldo. Sin llave nada sale de la máquina.
 
 ---
 
@@ -157,6 +168,8 @@ flowchart TB
 | Agente de tickets | Acciones sin consentimiento. Human in the loop | `src/agents/ticket_agent.py`, `src/tools/ticket_tool.py` |
 | Identidad de agentes | Agentes con más permisos de los necesarios | `src/agents/identity.py` |
 | Middleware del agente de soporte | Bucles, consumo y datos personales | `src/agents/support_agent.py` |
+| Destinos verificados | Respuestas que mandan a pagar o a entregar claves | `src/security/guardrails/action_guard.py` |
+| Modelo de decisión | Engaños que las reglas no conocen. Opcional con Gemini | `src/security/guardrails/decision_guard.py` |
 | guard_output | Fuga del prompt, enlaces maliciosos y datos personales | `src/security/guardrails/output_filter.py` |
 | Memoria protegida | Envenenamiento de la memoria | `src/memory/session.py` |
 | Auditoría | Falta de registro de quién hizo qué | `src/security/audit.py` |

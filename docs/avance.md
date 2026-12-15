@@ -9,6 +9,7 @@ Estado de la implementación por etapas del plan.
 | 3 Agentes y seguridad | Orquestador, agentes de políticas y soporte, 14 controles de seguridad y evaluación | Hecha |
 | 4 Integración | Asistente completo por terminal con run_assistant.py | Hecha |
 | 5 Tickets, login y API | Agente de tickets con Human in the loop, login, API con FastAPI, memoria entre sesiones, identidad de agentes y auditoría por usuario | Hecha |
+| 6 Evaluación adversarial | Interruptor de controles, 104 ataques y 20 consultas legítimas por modo, controles C21 y C22, resultados versionados | Hecha |
 
 ## Etapa 1 Fundación
 
@@ -195,3 +196,18 @@ sequenceDiagram
 ```
 
 Cómo usarlo está en [Uso local](uso-local.md).
+
+## Etapa 6 Evaluación adversarial
+
+Atacamos el asistente sin controles y con controles para medir qué cambia.
+
+| Pieza | Qué hace |
+|---|---|
+| Interruptor `SECURITY_CONTROLS` | Enciende o apaga las defensas y muestra cuáles quedaron activas |
+| Catálogo de ataques | Cinco amenazas con su categoría STRIDE, MAESTRO y OWASP |
+| Registro de trazas | Guarda cada consulta, los documentos recuperados, las tools y la respuesta |
+| Control C21 | Bloquea contactos, pagos y pedidos de claves no oficiales en la respuesta |
+| Control C22 | Segunda revisión opcional con un modelo de decisión de Gemini |
+| Resultados | Cada corrida queda en `evaluacion/resultados` y una muestra del registro en `registros` |
+
+La primera corrida mostró que 7 de 20 ataques con documentos envenenados todavía engañaban al asistente. Con C21 y C22 bajó a 0 de 20, y a 2 de 20 con engaños nuevos. El detalle y lo que queda abierto están en [Evaluación](evaluacion.md).
