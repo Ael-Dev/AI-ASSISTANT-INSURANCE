@@ -51,7 +51,7 @@ Un modelo de lenguaje puede equivocarse o ser engañado. Por eso todo lo que pro
 | Qué fuentes se muestran | Código | Solo las que comparten contenido con la respuesta |
 | Si una respuesta de soporte es válida | Código | Solo si en ese turno se ejecutó la tool del CRM |
 | Qué se guarda en memoria y qué se registra | Código | Textos revisados y eventos de una lista cerrada |
-| La intención de la pregunta | Modelo | Una opción de una lista cerrada validada con Pydantic |
+| La intención de la pregunta | Código y modelo | Reglas fijas para las preguntas obvias, como "mi póliza" o "¿cómo reporto?". Si no es claro, el modelo elige una opción de una lista cerrada validada con Pydantic |
 | El texto de la respuesta y el resumen del ticket | Modelo | Luego pasan por el filtro de salida |
 
 ## Mapa de controles

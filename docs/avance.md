@@ -125,7 +125,7 @@ El asistente completo es un grafo de LangGraph que aplica defensa en profundidad
 |---|---|
 | guard_input | Límite de peticiones, sesión atada al cliente y validador de prompt injection |
 | check_human_review | Casos legales, fraude, cancelación o pedido de un asesor pasan a una persona |
-| classify_intent | El modelo elige una intención cerrada con Pydantic: support, policy, both u out_of_scope |
+| classify_intent | Reglas fijas para las preguntas obvias. Si no es claro, el modelo elige una intención cerrada con Pydantic: support, policy, both, ticket u out_of_scope |
 | answer_policy | Agente de políticas con RAG, verificación de fuentes y abstención |
 | answer_support | Agente de soporte con create_agent, crm_tool y middleware de LangChain |
 | guard_output | Bloquea fugas del prompt e instrucciones inyectadas, y oculta datos personales |

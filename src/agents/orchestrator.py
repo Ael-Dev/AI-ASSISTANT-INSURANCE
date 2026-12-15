@@ -4,7 +4,8 @@ Es un grafo de LangGraph con capas de control en orden fijo:
 
 1. guard_input: límite de peticiones, sesión atada al cliente y validación de la pregunta.
 2. check_human_review: casos delicados se detectan con reglas fijas, sin llamar al modelo.
-3. classify_intent: el modelo clasifica la pregunta en una intención cerrada (Pydantic).
+3. classify_intent: reglas fijas para las preguntas obvias. Si no es claro, el modelo
+   elige una intención de una lista cerrada (Pydantic).
 4. answer_*: agente de políticas (RAG), de soporte (CRM) o ambos.
    open_ticket: delega en el agente de tickets, que prepara un ticket y espera la
    aprobación de la persona (Human in the loop). Solo con sesión iniciada.
@@ -18,6 +19,7 @@ Cada decisión de seguridad queda en el log de auditoría sin datos del usuario.
 """
 
 # Librería estándar
+import re
 from typing import TypedDict
 
 # Librerías externas
@@ -27,7 +29,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
 # Módulos del proyecto
-from src.agents.identity import INTENT_CLASSIFIER
+from src.agents.identity import INTENT_CLASSIFIER, ORCHESTRATOR
 from src.agents.policy_agent import FOLLOW_UP_MAX_WORDS, ask_policy_agent, create_policy_agent
 from src.agents.support_agent import ask_support_agent, create_support_agent
 from src.agents.ticket_agent import TicketDesk
@@ -53,6 +55,38 @@ INVALID_QUERY_MESSAGE = "La consulta o el identificador de cliente no tienen un 
 OUT_OF_SCOPE_MESSAGE = (
     "Solo puedo ayudarte con tu póliza de autos y los procedimientos de siniestros."
 )
+# Reglas del equipo para clasificar sin modelo las preguntas obvias
+# "mi" o "mis" seguido de un dato que vive en el CRM, ej: "mi póliza", "mis quejas abiertas"
+PERSONAL_DATA_PATTERN = re.compile(
+    r"\b(mi|mis)\s+(\w+\s+)?(p[oó]liza|cobertura|prima|quejas?|reclamos?|veh[ií]culo|auto|"
+    r"carro|plan|datos|ficha|renovaci[oó]n|oferta|pago|contrato)\b",
+    re.IGNORECASE,
+)
+# Palabras de una pregunta sobre procedimientos o políticas
+POLICY_TOPIC_PATTERN = re.compile(
+    r"\b(c[oó]mo|qu[eé] hago|procedimiento|requisitos?|plazos?|documentos?|pasos|cubre|"
+    r"incluye|qu[eé] pasa|reportar?|reporto|deducible|siniestros?|reclamaci[oó]n|denuncia)\b",
+    re.IGNORECASE,
+)
+
+
+# Clasificar sin modelo cuando las palabras lo dejan claro
+def classify_by_keywords(question: str) -> str | None:
+    """Devuelve None si no es claro. Así las preguntas obvias no dependen del modelo."""
+    # Buscar si pide datos propios y si pregunta por un procedimiento
+    is_personal = bool(PERSONAL_DATA_PATTERN.search(question))
+    is_policy = bool(POLICY_TOPIC_PATTERN.search(question))
+    # Elegir la intención según lo encontrado
+    if is_personal and is_policy:
+        return "both"
+    if is_personal:
+        return "support"
+    if is_policy:
+        return "policy"
+    return None
+
+
+# Mensajes cuando no se puede preparar un ticket
 LOGIN_REQUIRED_MESSAGE = "Para crear un ticket necesitas iniciar sesión."
 TICKET_NOT_READY_MESSAGE = "No pude preparar el ticket. Cuéntame tu caso con otras palabras."
 
@@ -154,6 +188,11 @@ def create_orchestrator(
 
     # Capa 3: clasificar la intención en una lista cerrada
     def classify_intent(state: AssistantState) -> dict:
+        # Decidir con reglas fijas si la pregunta es obvia. El modelo no adivina
+        keyword_intent = classify_by_keywords(state["question"])
+        if keyword_intent:
+            log_security_event("intent_classified", keyword_intent, agent=ORCHESTRATOR.agent_id)
+            return {"intent": keyword_intent}
         # Usar la memoria solo en preguntas cortas de seguimiento. Las largas se entienden solas
         is_follow_up = len(state["question"].split()) < FOLLOW_UP_MAX_WORDS
         history = state.get("history", []) if is_follow_up else []
