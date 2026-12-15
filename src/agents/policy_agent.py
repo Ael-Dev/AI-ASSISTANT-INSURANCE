@@ -24,11 +24,10 @@ from src.prompts.system_prompts import (
     QUERY_REWRITE_SYSTEM_PROMPT,
 )
 from src.schemas.query import AssistantAnswer, PolicyAnswer, SearchPlan
+from src.security.guardrails.output_filter import filter_sensitive_output
 
 # Controles de seguridad
 from src.security.validators.input_validator import validate_user_input
-from src.security.guardrails.output_filter import filter_sensitive_output
-
 
 # Intentos para obtener un JSON válido del modelo antes de rendirse
 MAX_GENERATION_ATTEMPTS = 2
