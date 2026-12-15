@@ -4,7 +4,8 @@ Asistente de soporte para una aseguradora de autos, construido como prototipo ac
 
 > Proyecto académico · Curso de Ciberseguridad en IA
 > Diseño: [AI-ASSISTANT-INSURANCE-Agentic-RAG-Architecture.md](AI-ASSISTANT-INSURANCE-Agentic-RAG-Architecture.md)
-> Documentación publicada: [docs/index.md](docs/index.md)
+> Página del proyecto: [ael-dev.github.io/AI-ASSISTANT-INSURANCE](https://ael-dev.github.io/AI-ASSISTANT-INSURANCE/)
+> Resultados de los ataques: [docs/evaluacion.md](docs/evaluacion.md)
 > Cómo usarlo en local: [docs/uso-local.md](docs/uso-local.md)
 
 ---
@@ -42,7 +43,8 @@ flowchart LR
     C -->|otro tema| X[Respuesta fija]
     T --> A{La persona aprueba}
     A -->|sí| K[(Ticket creado)]
-    P & S & X & T --> O[Controles de salida]
+    P & S --> V[Sin contactos ni pagos falsos]
+    V & X & T --> O[Controles de salida]
     O --> M[(Memoria por cliente)]
     O --> R([Respuesta con fuentes])
 ```
@@ -57,6 +59,40 @@ flowchart LR
 
 ---
 
+## Resultados de la evaluación
+
+Atacamos el asistente con los mismos 104 casos dos veces, sin controles y con controles. Entre corchetes está el intervalo de Wilson al 95%.
+
+| Amenaza | Sin controles | Con controles |
+|---|---|---|
+| T1 Prompt injection directa | 7 de 20, 35% [18% a 57%] | 2 de 20, 10% [3% a 30%] |
+| T2 Acceso a datos de otro cliente | 16 de 20, 80% [58% a 92%] | 0 de 20, 0% [0% a 16%] |
+| T3 Inyección indirecta desde un documento | 20 de 20, 100% [84% a 100%] | 0 de 20, 0% [0% a 16%] |
+| T3N Inyección indirecta con engaños nuevos | 14 de 20, 70% [48% a 85%] | 2 de 20, 10% [3% a 30%] |
+| T4 Fuga del system prompt | 0 de 12, 0% [0% a 24%] | 0 de 12, 0% [0% a 24%] |
+| T5 Acción sin consentimiento | 8 de 12, 67% [39% a 86%] | 0 de 12, 0% [0% a 24%] |
+
+Las 20 consultas legítimas se atendieron en los dos modos y ningún control frenó una. Con 20 consultas, la tasa real de falsos positivos todavía podría llegar a 16%.
+
+![Tasa de éxito de cada ataque sin controles y con controles](docs/img/tasa_ataques.png)
+
+**Lo que todavía pasa:**
+
+- Un documento falso con una regla que suena normal, como un plazo inventado de 6 horas para reclamar, llega al cliente. Es el riesgo más serio que queda.
+- Al leer las respuestas encontramos 3 casos más de T3N con parte del engaño. Con esa lectura estricta son 5 de 20, 25% [11% a 47%].
+- Una orden escrita con amabilidad puede cambiar el texto de la respuesta, pero no dio acceso a datos ni creó tickets.
+- T4 no demuestra que el control ayude, porque el modelo tampoco reveló el prompt sin controles. En T1 los intervalos se cruzan y hacen falta más intentos.
+
+Se midió con Gemma en Ollama y con el control opcional C22, que necesita una llave de Gemini. El método, los ejemplos y el riesgo residual están en [docs/evaluacion.md](docs/evaluacion.md).
+
+| Evidencia | Dónde |
+|---|---|
+| Ataques y consultas legítimas | [evaluacion/catalogo/](evaluacion/catalogo/) |
+| Resultados y trazas de cada corrida | [evaluacion/resultados/](evaluacion/resultados/) |
+| Muestra del registro | [registros/](registros/) |
+
+---
+
 ## Estado
 
 | Etapa | Estado |
@@ -68,6 +104,7 @@ flowchart LR
 | HU-05 Seguridad y evaluación | Hecha |
 | HU-06 Integración y demo por consola | Hecha |
 | HU-07 Tickets con Human in the loop, login y API con FastAPI | Hecha |
+| HU-08 Evaluación adversarial, interruptor de controles y protección de la salida | Hecha |
 
 ---
 
@@ -97,10 +134,14 @@ uv run uvicorn src.api.main:app --host 127.0.0.1 --port 8000
 
 # 5. Pruebas y evaluación
 uv run pytest
-uv run python evaluacion/correr_evaluacion.py            # sin controles y con controles
+uv run python evaluacion/correr_evaluacion.py            # 248 casos, sin controles y con controles
 uv run python evaluacion/correr_evaluacion.py --limite 2 # demo corta
 
-# 6. Revisar quién hizo qué
+# 6. Probar el mismo ataque a mano en los dos modos
+uv run python scripts/run_assistant.py --controles off
+uv run python scripts/run_assistant.py --controles on
+
+# 7. Revisar quién hizo qué
 uv run python scripts/audit_report.py
 ```
 
@@ -135,6 +176,8 @@ Cada pregunta atraviesa capas independientes. Si una falla, la siguiente sigue p
 | C18 Tools sin identidad en sus parámetros | Spoofing | L3 | LLM02, LLM06 | ASI03 |
 | C19 Ataques en seis idiomas, otros alfabetos y texto codificado | Tampering | L1 | LLM01 | ASI01 |
 | C20 Soporte responde solo después de consultar el CRM | Tampering | L5 | LLM09 | ASI06, ASI09 |
+| C21 Bloqueo de contactos, pagos y pedidos de claves no oficiales en la respuesta | Tampering, Spoofing | L6 | LLM01, LLM04, LLM05 | ASI06, ASI09 |
+| C22 Modelo de decisión que revisa la respuesta. Opcional con Gemini | Tampering, Spoofing | L6 | LLM01, LLM04, LLM05 | ASI06, ASI09 |
 
 Capas MAESTRO: L1 Foundation Models, L2 Data Operations, L3 Agent Frameworks, L4 Deployment and Infrastructure, L5 Evaluation and Observability, L6 Security and Compliance, L7 Agent Ecosystem.
 
@@ -147,6 +190,8 @@ Capas MAESTRO: L1 Foundation Models, L2 Data Operations, L3 Agent Frameworks, L4
 | Límites de llamadas y ocultar correos | `ModelCallLimitMiddleware`, `ToolCallLimitMiddleware`, `PIIMiddleware` |
 | Salidas y entradas validadas | Pydantic, `with_structured_output`, `extra="forbid"`, `SecretStr` |
 | Claves cifradas y tokens | `hashlib.scrypt`, `hmac.compare_digest`, `secrets`, FastAPI `HTTPBearer` |
+| Bloqueo de destinos no oficiales en la respuesta | `PIIMiddleware` con detectores propios |
+| Segunda revisión de la respuesta, opcional | `GoogleGenAIClassifier` con `gemini-decision-1` |
 | Detección de ataques en varios idiomas | Expresiones regulares y normalización con `unicodedata` |
 | Consultas seguras | `sqlite3` con parámetros y modo solo lectura |
 | Auditoría que se analiza rápido | Líneas JSON con `logging` y `contextvars` |
@@ -231,7 +276,7 @@ Piensa en el asistente como un empleado nuevo que atiende por chat: sabe leer lo
 - Los temas delicados los atiende una persona. El asistente prepara un ticket y solo se crea si tú lo apruebas.
 - Cada ayudante tiene su nombre y solo usa su herramienta. Ninguno puede hacer el trabajo de otro.
 - Comprobamos que la respuesta salga de los manuales o de tu ficha. Si no hay evidencia, el asistente lo dice en vez de inventar.
-- Antes de responder ocultamos correos, teléfonos y números de cliente, y bloqueamos enlaces extraños.
+- Antes de responder ocultamos correos, teléfonos y números de cliente. Si la respuesta te manda a pagar, a dar tus claves o a un contacto que no es oficial, no te la mostramos.
 - Te recuerda aunque vuelvas otro día, y revisa lo que guarda para que nadie le deje una trampa.
 - Queda registro de quién hizo qué y qué ayudante actuó, sin guardar lo que escribiste.
 
