@@ -82,7 +82,7 @@ class DecisionGuard:
         # Una caída del servicio no deja al asistente sin responder. C21 ya revisó el texto
         except Exception as error:
             logger.warning("No se pudo usar el modelo de decisión: %s", type(error).__name__)
-            log_security_event("decision_guard_skipped", type(error).__name__)
+            log_security_event("decision_guard_skipped", "provider_error")
             return None
         category = max(scores, key=scores.get)
         return category if scores[category] >= self._threshold else None

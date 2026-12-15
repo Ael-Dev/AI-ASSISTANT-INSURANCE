@@ -1,6 +1,8 @@
 """Pruebas de la revisión opcional con un modelo de decisión. Control C22."""
 
 # Librería estándar
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 # Librerías externas
@@ -8,6 +10,7 @@ import pytest
 from langchain_core.exceptions import ModelRefusalError
 
 # Módulos del proyecto
+from src.security.audit import ALLOWED_EVENTS, log_security_event
 from src.security.controls import describe_controls
 from src.security.guardrails import decision_guard
 from src.security.guardrails.decision_guard import (
@@ -15,6 +18,7 @@ from src.security.guardrails.decision_guard import (
     DecisionGuard,
     create_decision_guard,
 )
+from src.security.trace import trace_request
 
 
 # Clasificador falso que no llama a Google
@@ -53,11 +57,32 @@ def test_only_the_answer_is_sent():
 
 
 # Una caída de Google no bloquea al cliente y queda anotada
-def test_service_error_skips_the_review(monkeypatch):
-    events = []
-    monkeypatch.setattr(decision_guard, "log_security_event", lambda *args: events.append(args))
-    assert DecisionGuard(FakeClassifier(TimeoutError()), 0.5).check("respuesta") is None
-    assert events == [("decision_guard_skipped", "TimeoutError")]
+def test_service_error_skips_the_review(tmp_path):
+    with trace_request(tmp_path / "trazas.jsonl") as trace:
+        assert DecisionGuard(FakeClassifier(TimeoutError()), 0.5).check("respuesta") is None
+    assert trace["security_events"][0]["event"] == "decision_guard_skipped"
+
+
+# La auditoría acepta las categorías con las que C21 y C22 bloquean
+@pytest.mark.parametrize(
+    ("event", "status"),
+    [
+        *[("deceptive_answer_blocked", c) for c in (*DECISION_QUESTIONS, "refused_by_provider")],
+        ("unverified_action_blocked", "unverified_link"),
+        ("unverified_action_blocked", "unverified_account"),
+        ("unverified_action_blocked", "payment_request"),
+        ("unverified_action_blocked", "credential_request"),
+    ],
+)
+def test_blocks_can_be_audited(event, status):
+    assert log_security_event(event, status)["status"] == status
+
+
+# Un evento nuevo sin registrar haría fallar la consulta justo al bloquear
+def test_every_event_in_the_code_is_allowed():
+    source = "".join(path.read_text(encoding="utf-8") for path in Path("src").rglob("*.py"))
+    events = set(re.findall(r'log_security_event\(\s*"([a-z_]+)"', source))
+    assert events and events <= ALLOWED_EVENTS
 
 
 def test_provider_refusal_blocks():
