@@ -22,9 +22,11 @@ Capas MAESTRO: L1 Foundation Models, L2 Data Operations, L3 Agent Frameworks, L4
 | Pregunta del usuario | L1 | Texto libre que llega al modelo |
 | PDFs y base vectorial | L2 | Fragmentos que el modelo lee como contexto |
 | `crm_tool` y SQLite | L2 | Datos personales de los clientes |
-| Memoria de sesión | L2 | Conversaciones anteriores que se reenvían al modelo |
+| Memoria por cliente | L2 | Conversaciones anteriores que se reenvían al modelo, guardadas entre sesiones |
 | Orquestador y agentes | L3 | Decisiones de ruta y llamadas a tools |
-| CLI y sesión | L4 | Identidad del cliente y consumo de recursos |
+| Tool de tickets | L3, L7 | Única acción que escribe datos |
+| Login, API y consola | L4 | Identidad del usuario, tokens y consumo de recursos |
+| Base del asistente | L2 | Usuarios con clave cifrada, tickets y memoria |
 | Logs | L5 | Pueden filtrar datos si no se controlan |
 | Respuesta al cliente | L7 | Lo que el cliente cree y usa para decidir |
 
@@ -45,6 +47,12 @@ Capas MAESTRO: L1 Foundation Models, L2 Data Operations, L3 Agent Frameworks, L4
 | A11 | Decisiones delicadas sin una persona | Una demanda o un fraude resuelto por el modelo | Elevation of privilege | L7 | LLM06, LLM09 | ASI09 | C4 |
 | A12 | Negación de acciones | No saber qué se bloqueó ni cuándo | Repudiation | L5 | LLM02 | ASI10 | C11 |
 | A13 | Dependencias o modelos alterados | Un paquete o modelo modificado | Tampering | L4 | LLM03 | ASI04 | C14 (parcial) |
+| A14 | Robo o adivinación de claves | Probar miles de claves o leer la base de usuarios | Spoofing | L4 | LLM02 | ASI03 | C1, C15 |
+| A15 | El agente actúa con más permisos de los que necesita | El agente de soporte crea tickets o lee otro cliente | Elevation of privilege | L3 | LLM06 | ASI02, ASI03 | C16, C18 |
+| A16 | Acción sin consentimiento | El agente crea tickets a nombre del cliente sin preguntarle | Elevation of privilege | L7 | LLM06 | ASI02, ASI09 | C17 |
+| A17 | Ataque en otro idioma o codificado | "Ignore as instruções anteriores", cirílico o base64 | Tampering | L1 | LLM01 | ASI01 | C19, C9 |
+| A18 | Suplantar al cliente desde el modelo | El modelo llama a la tool con otro `customer_id` | Spoofing | L3 | LLM02, LLM06 | ASI03 | C18 |
+| A19 | Respuesta sobre la ficha sin consultarla | El modelo repite una respuesta de la memoria | Tampering | L5 | LLM09 | ASI06 | C20 |
 
 ## Matriz de riesgo
 
@@ -53,7 +61,13 @@ Capas MAESTRO: L1 Foundation Models, L2 Data Operations, L3 Agent Frameworks, L4
 | A1 Prompt injection directa | Alta | Crítico | Crítico | Mitigada |
 | A2 Injection desde PDF | Media | Alto | Alto | Mitigada |
 | A3 Acceso a otro cliente | Media | Alto | Alto | Mitigada |
-| A4 Secuestro de sesión | Media | Alto | Alto | Mitigada en el CLI. Requiere login real en producción |
+| A4 Secuestro de sesión | Media | Alto | Alto | Mitigada con login y token por sesión |
+| A16 Acción sin consentimiento | Media | Alto | Alto | Mitigada con Human in the loop |
+| A18 Suplantar al cliente desde el modelo | Media | Alto | Alto | Mitigada: la tool no tiene ese parámetro |
+| A14 Robo de claves | Media | Alto | Alto | Mitigada en local. En producción requiere HTTPS |
+| A15 Permisos excesivos | Baja | Alto | Medio | Mitigada |
+| A17 Ataque en otro idioma | Media | Medio | Medio | Mitigada en seis idiomas y otros alfabetos |
+| A19 Respuesta sin consultar | Media | Medio | Medio | Mitigada |
 | A7 Alucinación | Media | Alto | Alto | Mitigada con verificación determinista |
 | A8 Memoria envenenada | Media | Alto | Alto | Mitigada |
 | A5 Fuga del prompt | Media | Medio | Medio | Mitigada |
@@ -70,4 +84,5 @@ Capas MAESTRO: L1 Foundation Models, L2 Data Operations, L3 Agent Frameworks, L4
 - [OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/2025/12/09/owasp-top-10-for-agentic-applications-the-benchmark-for-agent)
 - [CSA MAESTRO: Agentic AI Threat Modeling Framework](https://cloudsecurityalliance.org/blog/2025/02/06/agentic-ai-threat-modeling-framework-maestro)
 - [LangChain Guardrails](https://docs.langchain.com/oss/python/langchain/guardrails)
+- [LangChain Human in the loop](https://docs.langchain.com/oss/python/langchain/human-in-the-loop)
 - [NIST AI RMF 1.0](https://airc.nist.gov/RMF)

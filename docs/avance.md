@@ -8,7 +8,7 @@ Estado de la implementación por etapas del plan.
 | 2 RAG y CRM | Retriever híbrido con reranker, rag_tool, crm_tool y memoria de sesión | Hecha |
 | 3 Agentes y seguridad | Orquestador, agentes de políticas y soporte, 14 controles de seguridad y evaluación | Hecha |
 | 4 Integración | Asistente completo por terminal con run_assistant.py | Hecha |
-| 5 API | Endpoint con FastAPI | Pendiente |
+| 5 Tickets, login y API | Agente de tickets con Human in the loop, login, API con FastAPI, memoria entre sesiones, identidad de agentes y auditoría por usuario | Hecha |
 
 ## Etapa 1 Fundación
 
@@ -138,6 +138,42 @@ Cada control está mapeado a STRIDE, MAESTRO y OWASP en [Controles](controles.md
 Cómo probarlo:
 
 ```bash
-uv run python scripts/run_assistant.py BU79786
+uv run python scripts/run_assistant.py
 uv run python scripts/run_security_evaluation.py
 ```
+
+## Etapa 5 Tickets, login, API y memoria entre sesiones
+
+Con esta etapa el proyecto cumple los tres criterios: consulta documentos y datos, tiene un agente que ejecuta acciones con herramientas y recuerda al cliente entre sesiones con varios agentes que se coordinan.
+
+| Pieza | Qué hace |
+|---|---|
+| Login | Usuario con clave cifrada con scrypt. Entrega un token que vence. Límite de intentos |
+| API con FastAPI | Login, chat, tickets pendientes, decisión, lista de tickets y borrado de memoria |
+| Agente de tickets | Prepara un ticket con la tool create_ticket. `HumanInTheLoopMiddleware` lo pausa hasta que la persona aprueba |
+| Identidad de agentes | Cada agente tiene un nombre fijo y una lista cerrada de tools |
+| Tools sin identidad en sus parámetros | El cliente sale del login. El modelo no puede pedir otro cliente |
+| Memoria entre sesiones | Últimas 3 conversaciones por cliente en SQLite |
+| Auditoría JSON | Cada evento dice quién, en qué sesión y qué agente |
+| Validador multilingüe | Ataques en seis idiomas, otros alfabetos y texto codificado |
+
+El flujo de un ticket:
+
+```mermaid
+sequenceDiagram
+    participant P as Persona
+    participant O as Orquestador
+    participant T as Agente de tickets
+    participant H as HumanInTheLoopMiddleware
+    participant DB as SQLite
+    P->>O: Quiero hablar con un asesor
+    O->>O: Regla fija detecta el caso
+    O->>T: Delegar con la categoría sugerida
+    T->>H: Llamar a create_ticket
+    H-->>P: Pausa y muestra el ticket
+    P->>H: Aprueba o rechaza
+    H->>DB: Solo si aprobó, crear el ticket
+    H-->>P: Ticket TCK-XXXX creado
+```
+
+Cómo usarlo está en [Uso local](uso-local.md).

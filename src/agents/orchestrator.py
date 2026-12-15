@@ -28,7 +28,7 @@ from pydantic import ValidationError
 
 # Módulos del proyecto
 from src.agents.identity import INTENT_CLASSIFIER
-from src.agents.policy_agent import ask_policy_agent, create_policy_agent
+from src.agents.policy_agent import FOLLOW_UP_MAX_WORDS, ask_policy_agent, create_policy_agent
 from src.agents.support_agent import ask_support_agent, create_support_agent
 from src.agents.ticket_agent import TicketDesk
 from src.config.model_factory import create_default_embeddings, create_default_llm
@@ -154,12 +154,15 @@ def create_orchestrator(
 
     # Capa 3: clasificar la intención en una lista cerrada
     def classify_intent(state: AssistantState) -> dict:
+        # Usar la memoria solo en preguntas cortas de seguimiento. Las largas se entienden solas
+        is_follow_up = len(state["question"].split()) < FOLLOW_UP_MAX_WORDS
+        history = state.get("history", []) if is_follow_up else []
         # Pedir la intención validada con Pydantic
         try:
             decision = intent_classifier.invoke(
                 [
                     SystemMessage(INTENT_CLASSIFIER_SYSTEM_PROMPT),
-                    *state.get("history", []),
+                    *history,
                     HumanMessage(state["question"]),
                 ]
             )
