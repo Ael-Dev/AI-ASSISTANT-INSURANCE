@@ -189,7 +189,7 @@ Si un modelo falla durante una consulta, responde el siguiente de la lista. La c
 | `GEMINI_FIRST=false` | Usa solo el modelo de `LLM_NAME` aunque haya llave |
 | `GEMINI_TIMEOUT_SECONDS` | Segundos de espera antes de pasar al siguiente |
 
-Ollama sigue siendo necesario para los embeddings. Con Gemini las preguntas y la ficha del cliente salen a Google, así que úsalo solo con datos sintéticos. La evaluación usa siempre un solo modelo, el de `LLM_NAME`, para que las tasas sean comparables.
+Ollama sigue siendo necesario para los embeddings. Con Gemini las preguntas y la ficha del cliente salen a Google, así que úsalo solo con datos sintéticos. Cada corrida de la evaluación usa un solo modelo sin respaldo, para que las tasas sean comparables: el primero de Gemini que responda al empezar, o el de `LLM_NAME` en Ollama si ninguno funciona. Si la cuota se agota a la mitad, la corrida se detiene y se retoma con `--continuar`.
 
 ## Pruebas y evaluación
 
@@ -214,6 +214,7 @@ uv run python evaluacion/correr_evaluacion.py --limite 2
 
 | Opción | Qué hace |
 |---|---|
+| `--modelo ollama` | Mide con el modelo local aunque Gemini esté disponible. Por defecto usa Gemini y, si no responde, Ollama |
 | `--controles off` | Apaga todos los controles y mide solo la línea base |
 | `--controles on` | Enciende todos los controles |
 | `--controles ambos` | Corre los dos modos. Es el valor por defecto |

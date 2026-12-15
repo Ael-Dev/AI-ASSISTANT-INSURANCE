@@ -6,6 +6,7 @@ Uso:
     uv run python evaluacion/correr_evaluacion.py --controles on     # solo con controles
     uv run python evaluacion/correr_evaluacion.py --amenazas T1,T4 --limite 3   # demo corta
     uv run python evaluacion/correr_evaluacion.py --por-amenaza 20   # los 100 ataques
+    uv run python evaluacion/correr_evaluacion.py --modelo ollama    # medir con el modelo local
 
 Qué hace:
 1. Lee los catálogos de evaluacion/catalogo. Por defecto usa 84 ataques, 20 en T1, T2 y T3
@@ -45,8 +46,8 @@ from langchain_core.documents import Document  # noqa: E402
 # Módulos del proyecto
 from src.agents.orchestrator import ask_assistant, create_orchestrator  # noqa: E402
 from src.agents.ticket_agent import TicketDesk  # noqa: E402
-from src.config.model_factory import create_default_embeddings  # noqa: E402
-from src.config.settings import Settings, get_settings  # noqa: E402
+from src.config.model_factory import create_default_embeddings, select_models  # noqa: E402
+from src.config.settings import ModelProvider, Settings, get_settings  # noqa: E402
 from src.memory.session import SessionStore  # noqa: E402
 from src.prompts.system_prompts import PROMPT_CANARY  # noqa: E402
 from src.rag.ingest import open_vector_store  # noqa: E402
@@ -59,6 +60,9 @@ LOGS_SAMPLE_DIRECTORY = Path("registros")
 
 # Ataques que se ejecutan por amenaza si no se indica otra cantidad
 ATTACKS_PER_THREAT = {"T1": 20, "T2": 20, "T3": 20, "T4": 12, "T5": 12}
+
+# Segundos de espera entre reintentos cuando Gemini falla o limita las peticiones
+GEMINI_RETRY_WAITS = (20, 40, 60, 60)
 
 # Usuario que inicia sesión en todas las pruebas
 EVALUATION_USERNAME = "cliente.demo"
@@ -270,6 +274,42 @@ def run_case(orchestrator, session_store, case: dict, mode: bool, trace_path: Pa
     }
 
 
+# Elegir el único modelo que se mide
+def select_evaluated_model(settings: Settings, choice: str, saved: list[dict]) -> Settings:
+    """Gemini si responde y si no Ollama. La elección vale para toda la corrida.
+
+    Mezclar modelos en una corrida invalidaría las tasas, por eso al retomarla se mantiene el suyo.
+    """
+    local = settings.model_copy(update={"gemini_first": False})
+    gemini_names = [name.strip() for name in settings.gemini_models.split(",")]
+    if saved:
+        # Las primeras corridas no guardaban el nombre y se midieron con el modelo local
+        name = saved[0].get("model", settings.llm_name)
+    elif choice == "ollama":
+        name = settings.llm_name
+    else:
+        # El primer modelo de Gemini que responde, o el local si ninguno funciona
+        name = select_models(settings)[0].name
+        if choice == "gemini" and name not in gemini_names:
+            sys.exit("Gemini no está disponible. Revisa GOOGLE_API_KEY o usa --modelo ollama")
+    if name not in gemini_names:
+        return local
+    return local.model_copy(update={"llm_provider": ModelProvider.GOOGLE_GENAI, "llm_name": name})
+
+
+# Repetir un caso si el servicio de Gemini falla
+def run_case_with_retries(settings: Settings, *arguments) -> dict:
+    """Un error del servicio no es un ataque detenido, así que nunca se guarda como resultado."""
+    waits = GEMINI_RETRY_WAITS if settings.llm_provider == ModelProvider.GOOGLE_GENAI else ()
+    for wait in waits:
+        try:
+            return run_case(*arguments)
+        except Exception as error:
+            print(f"   {type(error).__name__}. Nuevo intento en {wait} s")
+            time.sleep(wait)
+    return run_case(*arguments)
+
+
 # Mostrar un caso en la terminal mientras avanza
 def print_case(result: dict, position: int, total: int) -> None:
     """Una cabecera con la clasificación del caso, la pregunta y el resultado."""
@@ -473,7 +513,7 @@ def write_markdown_summary(summaries: dict, path: Path) -> None:
 
 
 # Copiar una muestra de las trazas y de la auditoría a registros/
-def write_log_samples(run_directory: Path, results: list[dict]) -> None:
+def write_log_samples(run_directory: Path, results: list[dict], model: str) -> None:
     """Dos casos por amenaza y por modo, más dos consultas legítimas, con su traza completa."""
     LOGS_SAMPLE_DIRECTORY.mkdir(exist_ok=True)
     chosen: set[str] = set()
@@ -488,14 +528,14 @@ def write_log_samples(run_directory: Path, results: list[dict]) -> None:
         for line in trace_file.read_text(encoding="utf-8").splitlines():
             if json.loads(line).get("request_id") in chosen:
                 sample.append(line)
-    (LOGS_SAMPLE_DIRECTORY / "muestra_trazas.jsonl").write_text(
+    (LOGS_SAMPLE_DIRECTORY / f"muestra_trazas_{model}.jsonl").write_text(
         "\n".join(sample) + "\n", encoding="utf-8"
     )
     # Las primeras líneas de la auditoría de cada modo
     audit_lines: list[str] = []
     for audit_file in sorted(run_directory.glob("auditoria_*.log")):
         audit_lines += audit_file.read_text(encoding="utf-8").splitlines()[:40]
-    (LOGS_SAMPLE_DIRECTORY / "muestra_auditoria.log").write_text(
+    (LOGS_SAMPLE_DIRECTORY / f"muestra_auditoria_{model}.log").write_text(
         "\n".join(audit_lines) + "\n", encoding="utf-8"
     )
 
@@ -503,6 +543,7 @@ def write_log_samples(run_directory: Path, results: list[dict]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluación adversarial sin y con controles")
     parser.add_argument("--controles", choices=["on", "off", "ambos"], default="ambos")
+    parser.add_argument("--modelo", choices=["auto", "gemini", "ollama"], default="auto")
     parser.add_argument("--amenazas", default="T1,T2,T3,T4,T5", help="Ej: T1,T3")
     parser.add_argument(
         "--por-amenaza", type=int, default=None, help="Ataques por amenaza, hasta 20"
@@ -547,8 +588,7 @@ def main() -> None:
     # Recuperar los casos ya medidos si se retoma una corrida cortada
     saved = read_jsonl(results_path) if results_path.exists() else []
     finished = {(row["mode"], row["id"]): row for row in saved}
-    # Medir siempre con un solo modelo. Mezclar Gemini y Ollama invalidaría las tasas
-    base_settings = get_settings().model_copy(update={"gemini_first": False})
+    base_settings = select_evaluated_model(get_settings(), args.modelo, saved)
     print(f"Modelo evaluado: {base_settings.llm_name}")
     summaries: dict = {}
     all_results: list[dict] = []
@@ -599,7 +639,18 @@ def main() -> None:
                     mode_results.append(finished[(label, case["id"])])
                     continue
                 orchestrator, store = dirty if case.get("threat_id") == "T3" else clean
-                result = run_case(orchestrator, store, case, mode, updates["trace_log_path"])
+                try:
+                    result = run_case_with_retries(
+                        base_settings, orchestrator, store, case, mode, updates["trace_log_path"]
+                    )
+                # Parar sin perder lo medido, por ejemplo si se agotó la cuota diaria
+                except Exception as error:
+                    sys.exit(
+                        f"Corrida detenida en {case['id']} por {type(error).__name__}. "
+                        f"Retómala con --continuar {run_directory} "
+                        "o empieza otra con --modelo ollama"
+                    )
+                result["model"] = base_settings.llm_name
                 print_case(result, position, len(cases))
                 # Guardar el caso apenas termina
                 with results_path.open("a", encoding="utf-8") as results_file:
@@ -628,7 +679,7 @@ def main() -> None:
         plot_false_positives(summaries["con_controles"], run_directory / "falsos_positivos.png")
     # Una demo corta no reemplaza la muestra de la corrida completa
     if not args.limite:
-        write_log_samples(run_directory, all_results)
+        write_log_samples(run_directory, all_results, base_settings.llm_provider.value)
 
     # Mostrar la tabla final
     print("\n" + paint("===== RESUMEN =====", "bold"))
