@@ -24,6 +24,14 @@ HUMAN_REVIEW_RULES = (
     ),
     ("fraud_report", re.compile(r"\b(fraude|estafa|robo de identidad|suplantaci[oó]n)\b", re.I)),
     (
+        "ticket_requested",
+        re.compile(
+            r"\b(abrir|crear|levantar|registrar|generar|poner|presentar)\s+(un|una|el|mi)?\s*"
+            r"(ticket|reclamo formal|queja formal|caso)\b",
+            re.I,
+        ),
+    ),
+    (
         "policy_cancellation",
         re.compile(r"\b(cancelar|anular|dar de baja)\s+(mi|la)\s+p[oó]liza\b", re.I),
     ),

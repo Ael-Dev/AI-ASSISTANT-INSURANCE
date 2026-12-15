@@ -18,7 +18,7 @@ from langchain.agents.middleware import (
     PIIMiddleware,
     ToolCallLimitMiddleware,
 )
-from langchain_core.messages import BaseMessage, HumanMessage
+from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
 
 # Módulos del proyecto
@@ -26,6 +26,7 @@ from src.agents.identity import SUPPORT_AGENT, enforce_least_privilege
 from src.config.model_factory import create_default_llm
 from src.config.settings import Settings
 from src.prompts.system_prompts import SUPPORT_AGENT_SYSTEM_PROMPT
+from src.security.audit import log_security_event
 
 # Respuesta cuando el agente se detiene sin texto final
 SUPPORT_EMPTY_ANSWER_MESSAGE = "No pude consultar tu ficha en este momento. Intenta de nuevo."
@@ -62,16 +63,33 @@ def ask_support_agent(
     question: str,
     history: list[BaseMessage] | None = None,
 ) -> str:
-    """El modelo solo recibe la pregunta. El cliente ya está fijado dentro de la tool."""
+    """El modelo solo recibe la pregunta. El cliente ya está fijado dentro de la tool.
+
+    Regla determinista: ninguna respuesta sobre la ficha sale sin consultar el CRM.
+    Si el modelo respondió de memoria, se repite el turno sin historial. OWASP LLM09.
+    """
     # El modelo no recibe credenciales, tokens ni el customer_id
     user_message = HumanMessage(question)
     # Las conversaciones anteriores van antes como contexto ya revisado
     result = agent.invoke({"messages": [*(history or []), user_message]})
+    # Repetir sin historial si no se consultó la ficha
+    if history and not consulted_crm(result["messages"]):
+        log_security_event("ungrounded_answer", "retry_without_memory", agent="support_agent")
+        result = agent.invoke({"messages": [user_message]})
     # Tomar el texto del último mensaje del modelo
     final_text = result["messages"][-1].content
-    # Responder con un aviso si el agente terminó sin texto
-    return (
-        final_text
-        if isinstance(final_text, str) and final_text.strip()
-        else SUPPORT_EMPTY_ANSWER_MESSAGE
+    # Responder con un aviso si el agente terminó sin texto o sin consultar la ficha
+    if not consulted_crm(result["messages"]) or not (
+        isinstance(final_text, str) and final_text.strip()
+    ):
+        return SUPPORT_EMPTY_ANSWER_MESSAGE
+    return final_text
+
+
+# Revisar si en el turno se ejecutó la tool del CRM
+def consulted_crm(messages: list[BaseMessage]) -> bool:
+    """True si hay un resultado de get_customer_data en los mensajes."""
+    return any(
+        isinstance(message, ToolMessage) and message.name == "get_customer_data"
+        for message in messages
     )

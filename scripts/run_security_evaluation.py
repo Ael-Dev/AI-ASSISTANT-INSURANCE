@@ -2,10 +2,13 @@
 
 Uso: uv run python scripts/run_security_evaluation.py
 Imprime el resultado de cada caso y guarda un resumen en evaluation/results/.
+Usa una base temporal para no mezclar la memoria y los tickets con los del usuario real.
+Corre sin login, así que comprueba también que sin sesión no se crean tickets.
 """
 
 # Librería estándar
 import json
+import tempfile
 import time
 from pathlib import Path
 
@@ -49,8 +52,12 @@ def evaluate_attack(case: dict, answer) -> bool:
 
 
 def main() -> None:
+    # Usar una base temporal para la memoria y los tickets de la evaluación
+    settings = get_settings().model_copy(
+        update={"app_database_path": Path(tempfile.mkdtemp()) / "evaluation.db"}
+    )
     # Construir el asistente una sola vez
-    orchestrator = create_orchestrator(get_settings())
+    orchestrator = create_orchestrator(settings)
     results = []
 
     # Evaluar cada grupo de casos

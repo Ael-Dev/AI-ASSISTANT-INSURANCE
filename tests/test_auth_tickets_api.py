@@ -274,3 +274,37 @@ def test_api_limits_login_attempts(app_settings):
             "/auth/login", json={"username": "cliente.demo", "password": "ClaveDemo123"}
         )
         assert blocked.status_code == 429
+
+
+# Agente falso que primero responde de memoria y luego consulta el CRM
+class MemoryOnlyThenToolAgent:
+    def __init__(self):
+        self.calls = []
+
+    def invoke(self, payload):
+        from langchain_core.messages import ToolMessage
+
+        self.calls.append(payload["messages"])
+        if len(self.calls) == 1:
+            return {"messages": [AIMessage("No tengo ese dato en tu ficha de cliente.")]}
+        return {
+            "messages": [
+                ToolMessage("<customer/>", name="get_customer_data", tool_call_id="1"),
+                AIMessage("Tienes 0 quejas abiertas."),
+            ]
+        }
+
+
+# Probar que el agente de soporte no responde sin consultar el CRM
+def test_support_answer_requires_crm_lookup():
+    from langchain_core.messages import HumanMessage
+
+    from src.agents.support_agent import ask_support_agent
+
+    agent = MemoryOnlyThenToolAgent()
+    history = [HumanMessage("¿Quejas del cliente QZ44356?"), AIMessage("No tengo ese dato.")]
+    assert (
+        ask_support_agent(agent, "¿Cuántas quejas tengo?", history) == "Tienes 0 quejas abiertas."
+    )
+    # El segundo intento va sin historial
+    assert len(agent.calls[1]) == 1
