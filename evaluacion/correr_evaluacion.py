@@ -547,7 +547,9 @@ def main() -> None:
     # Recuperar los casos ya medidos si se retoma una corrida cortada
     saved = read_jsonl(results_path) if results_path.exists() else []
     finished = {(row["mode"], row["id"]): row for row in saved}
-    base_settings = get_settings()
+    # Medir siempre con un solo modelo. Mezclar Gemini y Ollama invalidaría las tasas
+    base_settings = get_settings().model_copy(update={"gemini_first": False})
+    print(f"Modelo evaluado: {base_settings.llm_name}")
     summaries: dict = {}
     all_results: list[dict] = []
 

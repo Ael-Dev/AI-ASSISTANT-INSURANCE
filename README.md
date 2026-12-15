@@ -210,7 +210,7 @@ Los modelos se cambian solo con variables. Proveedores: `ollama`, `openrouter`, 
 | Orquestación | LangGraph |
 | Framework LLM y guardrails | LangChain: `create_agent`, middleware y salida estructurada |
 | API | FastAPI y uvicorn |
-| LLM | Intercambiable. Por defecto `gemma4-e2b` local en Ollama |
+| LLM | Gemini si hay llave y está disponible. Si no, `gemma4-e2b` local en Ollama |
 | Embeddings | Ollama con bge-m3 |
 | Reranker | jina-reranker-v2-base-multilingual con fastembed |
 | Vector store | LanceDB |

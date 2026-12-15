@@ -14,6 +14,7 @@ from pathlib import Path
 # Módulos del proyecto
 from src.agents.orchestrator import ask_assistant
 from src.api.services import build_services
+from src.config.model_factory import select_models
 from src.config.settings import get_settings
 from src.security.audit import audit_context, log_security_event
 from src.security.controls import describe_controls
@@ -77,6 +78,8 @@ def main() -> None:
     # Cargar los modelos y crear el usuario por defecto si falta
     print("\nCargando el asistente...")
     services = build_services(settings)
+    # Mostrar el orden de los modelos. El primero responde y los demás son respaldo
+    print("Modelos: " + " > ".join(model.name for model in select_models(settings)))
     if services.generated_password:
         print(
             f"Usuario {services.settings.default_username} creado con la clave "

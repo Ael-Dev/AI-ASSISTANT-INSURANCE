@@ -167,6 +167,30 @@ Si tienes `jq` instalado también puedes filtrar así:
 jq -c 'select(.event == "input_rejected")' logs/security_audit.log
 ```
 
+## Usar Gemini con Ollama de respaldo
+
+Escribe tu llave solo en el archivo `.env`, que no se sube a Git:
+
+```bash
+GOOGLE_API_KEY=tu_llave
+```
+
+Al iniciar, el asistente prueba los modelos en este orden y descarta los de Gemini que no responden:
+
+1. `gemini-3.5-flash-lite`
+2. `gemini-3.1-flash-lite`
+3. El modelo de `LLM_NAME` en Ollama
+
+Si un modelo falla durante una consulta, responde el siguiente de la lista. La consola muestra el orden al iniciar y la traza guarda en `models` qué modelo respondió. Si Gemini no estaba disponible al iniciar, reinicia el asistente para volver a probarlo.
+
+| Variable | Qué hace |
+|---|---|
+| `GEMINI_MODELS` | Modelos de Gemini en orden, separados por comas |
+| `GEMINI_FIRST=false` | Usa solo el modelo de `LLM_NAME` aunque haya llave |
+| `GEMINI_TIMEOUT_SECONDS` | Segundos de espera antes de pasar al siguiente |
+
+Ollama sigue siendo necesario para los embeddings. Con Gemini las preguntas y la ficha del cliente salen a Google, así que úsalo solo con datos sintéticos. La evaluación usa siempre un solo modelo, el de `LLM_NAME`, para que las tasas sean comparables.
+
 ## Pruebas y evaluación
 
 ```bash

@@ -33,7 +33,11 @@ from src.agents.identity import INTENT_CLASSIFIER, ORCHESTRATOR
 from src.agents.policy_agent import FOLLOW_UP_MAX_WORDS, ask_policy_agent, create_policy_agent
 from src.agents.support_agent import ask_support_agent, create_support_agent
 from src.agents.ticket_agent import TicketDesk
-from src.config.model_factory import create_default_embeddings, create_default_llm
+from src.config.model_factory import (
+    StructuredModel,
+    create_default_embeddings,
+    create_llm_chain,
+)
 from src.config.settings import Settings
 from src.memory.session import SessionStore
 from src.prompts.system_prompts import INTENT_CLASSIFIER_SYSTEM_PROMPT
@@ -138,7 +142,7 @@ def create_orchestrator(
     # Componentes que se crean una sola vez
     rag_tool = build_rag_tool(create_default_embeddings(settings), settings)
     policy_agent = create_policy_agent(settings, rag_tool)
-    intent_classifier = create_default_llm(settings).with_structured_output(IntentDecision)
+    intent_classifier = StructuredModel(create_llm_chain(settings), IntentDecision)
     # Memoria por cliente guardada en SQLite para recordarlo entre sesiones
     session_store = session_store or SessionStore(
         settings.memory_max_turns,

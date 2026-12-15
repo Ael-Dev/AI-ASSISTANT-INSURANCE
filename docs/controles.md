@@ -71,7 +71,7 @@ Un modelo de lenguaje puede equivocarse o ser engañado. Por eso todo lo que pro
 | C11 Auditoría JSON | Una línea por evento con hora, petición, usuario, sesión recortada, agente, evento y estado. Nunca textos, claves ni tokens | `src/security/audit.py`, `scripts/audit_report.py` | Repudiation | L5 | LLM02 | ASI10 |
 | C12 Limpieza en la ingesta | Descarta fragmentos con instrucciones antes de indexarlos | `src/rag/ingest.py` | Tampering | L2 | LLM04, LLM08 | ASI06 |
 | C13 Flujo fijo y salida tipada | El grafo tiene pasos fijos y las salidas del modelo son esquemas Pydantic | `orchestrator.py`, `policy_agent.py` | Elevation of privilege | L3 | LLM05, LLM06 | ASI08, ASI10 |
-| C14 Dependencias fijadas | `uv.lock` fija versiones. Modelos locales en Ollama | `pyproject.toml`, `uv.lock` | Tampering | L4 | LLM03 | ASI04 |
+| C14 Dependencias fijadas | `uv.lock` fija versiones. Modelos locales en Ollama y Gemini opcional | `pyproject.toml`, `uv.lock` | Tampering | L4 | LLM03 | ASI04 |
 | C15 Login seguro | Clave cifrada con scrypt y sal, comparación en tiempo constante, tokens aleatorios que vencen y se guardan como hash, mensaje único de error y límite de intentos | `src/security/authentication.py`, `src/api/main.py` | Spoofing | L4, L6 | LLM02 | ASI03 |
 | C16 Identidad y mínimo privilegio | Cada agente tiene un `agent_id` y una lista cerrada de tools. Si recibe otra, no se crea | `src/agents/identity.py` | Elevation of privilege | L3, L7 | LLM06 | ASI02, ASI03, ASI10 |
 | C17 Human in the loop | El agente de tickets propone y `HumanInTheLoopMiddleware` pausa la tool hasta que la persona aprueba o rechaza. Solo con login | `src/agents/ticket_agent.py`, `src/tools/ticket_tool.py` | Elevation of privilege | L7 | LLM06 | ASI02, ASI09 |
@@ -97,7 +97,7 @@ Un modelo de lenguaje puede equivocarse o ser engañado. Por eso todo lo que pro
 | Etiquetas de datos | `xml.sax.saxutils.escape` | Que un documento no cierre `<source>` ni `<customer>` |
 | Auditoría | `logging` con líneas JSON y `contextvars` | Saber quién, en qué sesión y qué agente, en cada evento |
 | Dependencias fijas | uv y `uv.lock` | Instalar siempre las mismas versiones |
-| Modelos locales | Ollama y fastembed | Los datos no salen de la máquina |
+| Modelos locales | Ollama y fastembed | Los datos no salen de la máquina si `GOOGLE_API_KEY` está vacía. Con Gemini la pregunta, los fragmentos y la ficha del cliente viajan a Google |
 
 ## Cobertura de OWASP
 

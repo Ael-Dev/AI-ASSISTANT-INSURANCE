@@ -38,6 +38,7 @@ def app_settings(tmp_path) -> Settings:
         app_database_path=tmp_path / "assistant.db",
         audit_log_path=tmp_path / "audit.log",
         default_password=None,
+        google_api_key="",
         max_tickets_per_day=2,
     )
 

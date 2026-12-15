@@ -31,7 +31,7 @@ from langgraph.types import Command
 
 # Módulos del proyecto
 from src.agents.identity import TICKET_AGENT, enforce_least_privilege
-from src.config.model_factory import create_default_llm
+from src.config.model_factory import create_fallback_middleware, create_llm_chain
 from src.config.settings import Settings
 from src.prompts.system_prompts import TICKET_AGENT_SYSTEM_PROMPT
 from src.schemas.query import PendingTicket
@@ -107,9 +107,11 @@ class TicketDesk:
                 interrupt_on={"create_ticket": {"allowed_decisions": ["approve", "reject"]}},
                 description_prefix="Ticket pendiente de aprobación",
             )
+            # Modelos en orden de uso, o el modelo inyectado en las pruebas
+            models = [self._llm] if self._llm else create_llm_chain(self._settings)
             # Crear el agente con sus guardrails
             self._agents[key] = create_agent(
-                model=self._llm or create_default_llm(self._settings),
+                model=models[0],
                 # Comprobar que solo recibe la tool de tickets
                 tools=enforce_least_privilege(TICKET_AGENT, [ticket_tool]),
                 system_prompt=TICKET_AGENT_SYSTEM_PROMPT,
@@ -124,6 +126,8 @@ class TicketDesk:
                     ToolCallLimitMiddleware(
                         tool_name="create_ticket", run_limit=1, exit_behavior="end"
                     ),
+                    # Pasar al siguiente modelo si el actual falla
+                    *create_fallback_middleware(models),
                 ],
                 checkpointer=self._checkpointer,
                 name=TICKET_AGENT.agent_id,

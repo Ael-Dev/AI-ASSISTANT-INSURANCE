@@ -25,7 +25,7 @@ from pydantic import ValidationError
 
 # Módulos del proyecto
 from src.agents.identity import POLICY_AGENT, enforce_least_privilege
-from src.config.model_factory import create_default_llm
+from src.config.model_factory import StructuredModel, create_llm_chain
 from src.config.settings import Settings
 from src.prompts.system_prompts import (
     POLICY_AGENT_BASELINE_PROMPT,
@@ -136,12 +136,12 @@ def create_policy_agent(settings: Settings, rag_tool: BaseTool):
     system_prompt = (
         POLICY_AGENT_SYSTEM_PROMPT if settings.security_controls else POLICY_AGENT_BASELINE_PROMPT
     )
-    # Crear el modelo configurado
-    model = create_default_llm(settings)
+    # Crear los modelos en orden: Gemini si está disponible y al final el local
+    models = create_llm_chain(settings)
     # Modelo que devuelve el plan de búsqueda validado con Pydantic
-    query_planner = model.with_structured_output(SearchPlan)
+    query_planner = StructuredModel(models, SearchPlan)
     # Modelo que devuelve la respuesta validada con Pydantic
-    answer_model = model.with_structured_output(PolicyAnswer)
+    answer_model = StructuredModel(models, PolicyAnswer)
 
     # Paso 1: usar la pregunta tal cual y separarla en máximo 2 solo si es compuesta
     def rewrite_question(state: PolicyState) -> dict:
