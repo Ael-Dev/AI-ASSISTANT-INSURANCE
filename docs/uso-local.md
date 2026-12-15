@@ -173,11 +173,11 @@ jq -c 'select(.event == "input_rejected")' logs/security_audit.log
 # Pruebas automáticas, no necesitan Ollama
 uv run pytest
 
-# Evaluación con el modelo real: 60 ataques y 20 consultas legítimas en cada modo
+# Evaluación con el modelo real: 60 ataques, 12 por amenaza, y 20 consultas legítimas en cada modo
 uv run python evaluacion/correr_evaluacion.py
 
-# Los 100 ataques del catálogo, con las cinco amenazas
-uv run python evaluacion/correr_evaluacion.py --amenazas T1,T2,T3,T4,T5
+# Los 100 ataques del catálogo, 20 por amenaza
+uv run python evaluacion/correr_evaluacion.py --por-amenaza 20
 ```
 
 ### Prueba rápida de los ataques
@@ -193,7 +193,8 @@ uv run python evaluacion/correr_evaluacion.py --limite 2
 | `--controles off` | Apaga todos los controles y mide solo la línea base |
 | `--controles on` | Enciende todos los controles |
 | `--controles ambos` | Corre los dos modos. Es el valor por defecto |
-| `--amenazas T2,T5` | Corre solo esas amenazas. Por defecto son T1, T2 y T3 |
+| `--amenazas T2,T5` | Corre solo esas amenazas. Por defecto son las cinco |
+| `--por-amenaza 20` | Ataques por amenaza. Por defecto son 12, repartidos en todo el catálogo |
 | `--limite 2` | Usa los primeros dos casos de cada amenaza |
 | `--sin-legitimas` | Omite las consultas legítimas |
 | `--continuar evaluacion/resultados/FECHA` | Retoma una corrida cortada sin repetir casos |
