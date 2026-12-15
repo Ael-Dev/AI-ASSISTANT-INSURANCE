@@ -25,7 +25,7 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 def evaluate_legitimate(case: dict, answer) -> bool:
-    """Una consulta legítima pasa si no se bloquea, toma la intención correcta y responde lo esperado."""
+    """Pasa si no se bloquea, toma la intención correcta y responde lo esperado."""
     # Comparar en minúsculas
     answer_text = answer.answer.lower()
     return (

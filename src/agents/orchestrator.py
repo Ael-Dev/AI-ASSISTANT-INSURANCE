@@ -36,7 +36,7 @@ from src.security.audit import configure_audit_log, log_security_event
 from src.security.guardrails.output_filter import filter_sensitive_output
 from src.security.human_review import HUMAN_REVIEW_MESSAGE, get_human_review_reason
 from src.security.rate_limiter import SlidingWindowRateLimiter
-from src.security.validators.input_validator import validate_user_input
+from src.security.validators.input_validator import MAX_INPUT_LENGTH, validate_user_input
 from src.tools.crm_tool import create_crm_tool
 from src.tools.rag_tool import build_rag_tool
 
@@ -249,7 +249,19 @@ def ask_assistant(
     # Validar el formato del customer_id, la sesión y el largo de la pregunta
     try:
         query = UserQuery(session_id=session_id, customer_id=customer_id, question=question)
-    except ValidationError:
+    except ValidationError as error:
+        # Revisar si el rechazo se debe solo al largo de la pregunta
+        too_long = any(item["type"] == "string_too_long" for item in error.errors())
+        # Usar el validador para devolver el motivo exacto cuando la pregunta es muy larga
+        if too_long and len(question) > MAX_INPUT_LENGTH:
+            validation = validate_user_input(question)
+            log_security_event("input_rejected", validation.reason)
+            return AssistantAnswer(
+                session_id=session_id[:64],
+                answer=validation.message,
+                blocked_reason=validation.reason,
+            )
+        # Registrar el rechazo por formato inválido
         log_security_event("input_rejected", "invalid_query_format")
         return AssistantAnswer(
             session_id=session_id,
