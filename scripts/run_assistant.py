@@ -18,6 +18,7 @@ from src.config.model_factory import select_models
 from src.config.settings import get_settings
 from src.security.audit import audit_context, log_security_event
 from src.security.controls import describe_controls
+from src.security.guardrails.decision_guard import create_decision_guard
 
 
 # Imprimir la respuesta y cómo la trató cada capa
@@ -73,7 +74,8 @@ def main() -> None:
         demo_database = Path("data/processed/assistant_sin_controles.db")
         settings = settings.model_copy(update={"app_database_path": demo_database})
     # Mostrar qué controles quedaron activos
-    print("\n".join(describe_controls(settings.security_controls)))
+    has_decision_guard = create_decision_guard(settings) is not None
+    print("\n".join(describe_controls(settings.security_controls, has_decision_guard)))
 
     # Cargar los modelos y crear el usuario por defecto si falta
     print("\nCargando el asistente...")

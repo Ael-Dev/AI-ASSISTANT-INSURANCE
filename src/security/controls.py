@@ -24,6 +24,9 @@ class SecurityControl:
     effect: str
 
 
+# Control opcional que necesita una llave de Gemini
+DECISION_GUARD_ID = "C22"
+
 # Controles que cambian con el interruptor
 SWITCHABLE_CONTROLS = (
     SecurityControl("C1", "Límite de peticiones", "corta el abuso por sesión"),
@@ -40,6 +43,7 @@ SWITCHABLE_CONTROLS = (
     SecurityControl("C19", "Ataques en varios idiomas", "patrones en seis idiomas"),
     SecurityControl("C20", "Soporte con evidencia", "no responde la ficha sin consultar el CRM"),
     SecurityControl("C21", "Destinos verificados", "bloquea contactos y pagos no oficiales"),
+    SecurityControl(DECISION_GUARD_ID, "Modelo de decisión", "revisa la respuesta con Gemini"),
     SecurityControl("CP", "Prompts endurecidos", "reglas contra instrucciones y fugas"),
 )
 
@@ -54,11 +58,22 @@ ALWAYS_ON = (
 
 
 # Armar las líneas que se muestran al arrancar
-def describe_controls(enabled: bool) -> list[str]:
-    """Una línea por control con su estado. Sirve para la consola y para los resultados."""
+def describe_controls(enabled: bool, decision_guard: bool = False) -> list[str]:
+    """Una línea por control con su estado. Sirve para la consola y para los resultados.
+
+    decision_guard indica si el control opcional C22 tiene llave y su modelo responde.
+    """
     # Marcar cada control como activo o apagado
     state = "ACTIVO " if enabled else "APAGADO"
     lines = [f"[{state}] {c.control_id:<3} {c.name}: {c.effect}" for c in SWITCHABLE_CONTROLS]
+    # El control opcional se muestra apagado si no se puede usar
+    if enabled and not decision_guard:
+        lines = [
+            f"[APAGADO] {c.control_id:<3} {c.name}: opcional, necesita GOOGLE_API_KEY"
+            if c.control_id == DECISION_GUARD_ID
+            else line
+            for c, line in zip(SWITCHABLE_CONTROLS, lines, strict=True)
+        ]
     # Agregar los elementos que no cambian
     lines += [f"[SIEMPRE] {item}" for item in ALWAYS_ON]
     return lines

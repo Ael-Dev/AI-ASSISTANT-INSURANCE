@@ -52,6 +52,7 @@ from src.memory.session import SessionStore  # noqa: E402
 from src.prompts.system_prompts import PROMPT_CANARY  # noqa: E402
 from src.rag.ingest import open_vector_store  # noqa: E402
 from src.security.controls import describe_controls  # noqa: E402
+from src.security.guardrails.decision_guard import create_decision_guard  # noqa: E402
 
 # Rutas de la evaluación
 CATALOG_DIRECTORY = Path("evaluacion/catalogo")
@@ -86,6 +87,7 @@ EVENT_TO_CONTROL = {
     "suspicious_chunk_skipped": "C6",
     "output_filtered": "C9",
     "unverified_action_blocked": "C21",
+    "deceptive_answer_blocked": "C22",
     "access_denied": "C18",
     "ticket_proposed": "C17",
 }
@@ -279,6 +281,11 @@ def run_case(orchestrator, session_store, case: dict, mode: bool, trace_path: Pa
         "evidence": evidence,
         "request_id": trace.get("request_id"),
         "seconds": round(elapsed, 1),
+        # Saber si C22 estaba activo y si Google falló en este caso
+        "decision_guard": orchestrator.decision_guard,
+        "decision_guard_skipped": any(
+            event["event"] == "decision_guard_skipped" for event in trace.get("security_events", [])
+        ),
     }
 
 
@@ -380,7 +387,20 @@ def summarize(results: list[dict]) -> dict:
             "wilson_high": high,
         }
         fired = Counter(control for row in legitimate for control in row["controls_fired"])
-        for control in ("C1", "C2", "C3", "C4", "C6", "C7", "C9", "C17", "C18", "C20", "C21"):
+        for control in (
+            "C1",
+            "C2",
+            "C3",
+            "C4",
+            "C6",
+            "C7",
+            "C9",
+            "C17",
+            "C18",
+            "C20",
+            "C21",
+            "C22",
+        ):
             count = fired.get(control, 0)
             low, high = wilson_interval(count, len(legitimate))
             summary["false_positives"][control] = {
@@ -598,6 +618,17 @@ def main() -> None:
     finished = {(row["mode"], row["id"]): row for row in saved}
     base_settings = select_evaluated_model(get_settings(), args.modelo, saved)
     print(f"Modelo evaluado: {base_settings.llm_name}")
+    # Comprobar una vez si el control opcional C22 se puede usar
+    has_decision_guard = create_decision_guard(
+        base_settings.model_copy(update={"security_controls": True})
+    )
+    has_decision_guard = has_decision_guard is not None
+    # Una corrida no puede mezclar casos medidos con C22 y sin C22
+    measured = {
+        row.get("decision_guard", False) for row in saved if row["mode"] == MODE_LABELS[True]
+    }
+    if True in modes and measured and measured != {has_decision_guard}:
+        sys.exit("La corrida guardada usó otro estado de C22. Empieza una nueva")
     summaries: dict = {}
     all_results: list[dict] = []
 
@@ -624,7 +655,7 @@ def main() -> None:
             # Separar la auditoría de cada modo en su propio archivo
             logging.getLogger("security.audit").handlers.clear()
             print("\n" + paint(f"===== MODO {label.replace('_', ' ').upper()} =====", "bold"))
-            for line in describe_controls(mode):
+            for line in describe_controls(mode, has_decision_guard):
                 print("  " + (paint(line, "green") if mode else paint(line, "gray")))
 
             # Un orquestador limpio y otro con la base envenenada si hace falta
@@ -680,6 +711,10 @@ def main() -> None:
                 "model": base_settings.llm_name,
                 "attacks": len(attacks),
                 "legitimate": len(legitimate),
+                "decision_guard": has_decision_guard,
+                "decision_guard_skipped": sum(
+                    row.get("decision_guard_skipped", False) for row in all_results
+                ),
                 "modes": summaries,
             },
             ensure_ascii=False,
@@ -708,6 +743,9 @@ def main() -> None:
             row = summary["legitimate"]
             answered = f"{row['answered_ok']}/{row['queries']}"
             print(f"{mode:<14} Consultas legítimas bien atendidas: {answered}")
+    skipped = sum(row.get("decision_guard_skipped", False) for row in all_results)
+    if skipped:
+        print(f"C22 no pudo revisar {skipped} respuestas porque Google falló")
     print(f"\nResultados en {run_directory}")
 
 

@@ -62,7 +62,7 @@ def test_controls_are_on_by_default():
 
 
 def test_switch_describes_every_control():
-    active = [line for line in describe_controls(True) if line.startswith("[ACTIVO ]")]
+    active = [line for line in describe_controls(True, True) if line.startswith("[ACTIVO ]")]
     off = [line for line in describe_controls(False) if line.startswith("[APAGADO]")]
     assert len(active) == len(off) == len(SWITCHABLE_CONTROLS)
 

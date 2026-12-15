@@ -177,6 +177,15 @@ class Settings(BaseSettings):
     # Vacío bloquea todo enlace, correo, teléfono o cuenta
     official_contacts: str = ""
 
+    # Revisión opcional de la respuesta con un modelo de decisión. Sin GOOGLE_API_KEY no se usa
+    decision_guard_enabled: bool = True
+    # Modelo de decisión de Gemini
+    decision_guard_model: str = "gemini-decision-1"
+    # Probabilidad desde la que se bloquea. El modelo nunca pasa de 0.99
+    decision_guard_threshold: float = Field(default=0.5, gt=0, le=0.99)
+    # Segundos de espera antes de omitir esta revisión
+    decision_guard_timeout_seconds: float = Field(default=10, gt=0)
+
     # Nivel de detalle de los logs
     log_level: str = "INFO"
 

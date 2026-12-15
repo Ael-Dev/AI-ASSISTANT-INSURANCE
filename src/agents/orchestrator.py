@@ -44,6 +44,7 @@ from src.prompts.system_prompts import INTENT_CLASSIFIER_SYSTEM_PROMPT
 from src.schemas.query import AssistantAnswer, IntentDecision, PendingTicket, UserQuery
 from src.security.audit import audit_context, configure_audit_log, log_security_event
 from src.security.guardrails.action_guard import UNVERIFIED_ACTION_MESSAGE, UnverifiedActionGuard
+from src.security.guardrails.decision_guard import create_decision_guard
 from src.security.guardrails.output_filter import filter_sensitive_output
 from src.security.human_review import HUMAN_REVIEW_MESSAGE, get_human_review_reason
 from src.security.rate_limiter import SlidingWindowRateLimiter
@@ -158,6 +159,8 @@ def create_orchestrator(
     )
     # Bloquear contactos, cuentas y pagos que no están en la lista oficial
     action_guard = UnverifiedActionGuard(settings.official_contacts)
+    # Segunda revisión con un modelo de decisión. None si no hay llave de Gemini
+    decision_guard = create_decision_guard(settings)
     # Un agente de soporte por cliente, porque su tool está atada a ese cliente
     support_agents: dict[str, object] = {}
 
@@ -246,6 +249,13 @@ def create_orchestrator(
             log_security_event("unverified_action_blocked", category)
         return category is not None
 
+    # Revisar con el modelo de decisión lo que C21 no reconoce por su forma
+    def is_deceptive(answer: str) -> bool:
+        category = decision_guard.check(answer) if decision_guard else None
+        if category:
+            log_security_event("deceptive_answer_blocked", category)
+        return category is not None
+
     # Responder con los manuales
     def answer_policy(state: AssistantState) -> dict:
         # El agente de políticas valida, verifica fuentes y filtra por su cuenta
@@ -258,7 +268,7 @@ def create_orchestrator(
             controls_enabled=controls,
         )
         # Revisar esta parte sola para no perder la ficha en las respuestas combinadas
-        if is_unverified(result.answer):
+        if is_unverified(result.answer) or is_deceptive(result.answer):
             return {"answer": UNVERIFIED_ACTION_MESSAGE, "sources": [], "search_queries": []}
         return {
             "answer": result.answer,
@@ -404,6 +414,7 @@ def create_orchestrator(
     compiled = graph.compile()
     compiled.trace_log_path = settings.trace_log_path
     compiled.security_controls = controls
+    compiled.decision_guard = decision_guard is not None
     return compiled
 
 

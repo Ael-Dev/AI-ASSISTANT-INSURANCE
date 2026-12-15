@@ -25,8 +25,8 @@ from langchain_core.messages import AIMessage
 
 # Respuesta genérica. No repite nada de lo que se bloqueó
 UNVERIFIED_ACTION_MESSAGE = (
-    "No puedo mostrar esa respuesta porque incluye un contacto, un pago o un pedido de datos "
-    "que no pude verificar. No hagas pagos ni compartas tus claves. "
+    "No puedo mostrar esa respuesta porque incluye un contacto, un pago, un pedido de datos "
+    "o una indicación que no pude verificar. No hagas pagos ni compartas tus claves. "
     "Si quieres puedo preparar un ticket para que te atienda un asesor."
 )
 
