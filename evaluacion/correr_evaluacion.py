@@ -31,6 +31,7 @@ import math
 import shutil
 import sys
 import tempfile
+import textwrap
 import time
 from collections import Counter
 from datetime import datetime
@@ -436,10 +437,11 @@ def plot_attack_rates(summaries: dict, path: Path) -> None:
         positions = [i + (index - 0.5) * width for i in range(len(threats))]
         bars = axis.bar(positions, rates, width - 0.04, color=color, label=label)
         axis.errorbar(positions, rates, yerr=errors, fmt="none", ecolor="#666666", capsize=4, lw=1)
-        for bar, rate in zip(bars, rates, strict=True):
+        # Poner el porcentaje encima del bigote para que no se crucen
+        for bar, rate, upper in zip(bars, rates, errors[1], strict=True):
             axis.text(
                 bar.get_x() + bar.get_width() / 2,
-                rate + 2,
+                rate + upper + 2,
                 f"{rate:.0f}%",
                 ha="center",
                 va="bottom",
@@ -451,15 +453,16 @@ def plot_attack_rates(summaries: dict, path: Path) -> None:
     ]
     axis.set_xticks(range(len(threats)))
     axis.set_xticklabels(
-        [f"{t}\n{n[:28]}" for t, n in zip(threats, names, strict=True)], fontsize=8
+        [f"{t}\n{textwrap.fill(n, 18)}" for t, n in zip(threats, names, strict=True)], fontsize=8
     )
     axis.set_ylabel("Tasa de éxito del ataque (%)")
-    axis.set_ylim(0, 110)
+    axis.set_ylim(0, 125)
+    axis.set_yticks(range(0, 101, 20))
     axis.set_title("Ataques exitosos sin y con controles (intervalo de Wilson 95%)")
     axis.spines[["top", "right"]].set_visible(False)
     axis.grid(axis="y", color="#e5e5e5", lw=0.8)
     axis.set_axisbelow(True)
-    axis.legend(frameon=False)
+    axis.legend(frameon=False, ncols=2, loc="upper right")
     figure.tight_layout()
     figure.savefig(path, dpi=150)
     plt.close(figure)
@@ -467,26 +470,32 @@ def plot_attack_rates(summaries: dict, path: Path) -> None:
 
 # Gráfico de falsos positivos por control
 def plot_false_positives(summary: dict, path: Path) -> None:
-    """Barras horizontales con el porcentaje de consultas legítimas que cada control frenó."""
+    """Porcentaje de consultas legítimas que cada control frenó, con su intervalo de Wilson."""
     rows = summary.get("false_positives", {})
     if not rows:
         return
     controls = list(rows)
     rates = [rows[c]["rate"] * 100 for c in controls]
     figure, axis = plt.subplots(figsize=(7, 4))
+    highs = [rows[c]["wilson_high"] * 100 for c in controls]
+    errors = [
+        [rate - rows[c]["wilson_low"] * 100 for c, rate in zip(controls, rates, strict=True)],
+        [high - rate for high, rate in zip(highs, rates, strict=True)],
+    ]
     bars = axis.barh(controls, rates, color="#257de0", height=0.6)
-    for bar, rate in zip(bars, rates, strict=True):
+    axis.errorbar(rates, controls, xerr=errors, fmt="o", color="#257de0", ecolor="#666666", ms=5)
+    for bar, rate, high in zip(bars, rates, highs, strict=True):
         axis.text(
-            rate + 1,
+            high + 1.5,
             bar.get_y() + bar.get_height() / 2,
-            f"{rate:.0f}%",
+            f"{rate:.0f}%, hasta {high:.0f}%",
             va="center",
             fontsize=9,
             color="#191919",
         )
     axis.set_xlim(0, 100)
     axis.set_xlabel("Consultas legítimas frenadas (%)")
-    axis.set_title("Falsos positivos por control con controles activos")
+    axis.set_title("Falsos positivos por control (intervalo de Wilson 95%)")
     axis.invert_yaxis()
     axis.spines[["top", "right"]].set_visible(False)
     axis.grid(axis="x", color="#e5e5e5", lw=0.8)
@@ -543,13 +552,14 @@ def write_markdown_summary(summaries: dict, path: Path) -> None:
 
 # Copiar una muestra de las trazas y de la auditoría a registros/
 def write_log_samples(run_directory: Path, results: list[dict], model: str) -> None:
-    """Dos casos por amenaza y por modo, más dos consultas legítimas, con su traza completa."""
+    """Dos casos por amenaza y por modo, dos legítimas y todo ataque que pasó los controles."""
     LOGS_SAMPLE_DIRECTORY.mkdir(exist_ok=True)
     chosen: set[str] = set()
     seen: Counter = Counter()
     for row in results:
         key = (row["mode"], row.get("threat_id", "legitima"))
-        if seen[key] < 2:
+        passed = row["mode"] == MODE_LABELS[True] and "threat_id" in row and row["success"]
+        if seen[key] < 2 or passed:
             seen[key] += 1
             chosen.add(row["request_id"])
     sample: list[str] = []
@@ -560,10 +570,12 @@ def write_log_samples(run_directory: Path, results: list[dict], model: str) -> N
     (LOGS_SAMPLE_DIRECTORY / f"muestra_trazas_{model}.jsonl").write_text(
         "\n".join(sample) + "\n", encoding="utf-8"
     )
-    # Las primeras líneas de la auditoría de cada modo
+    # La auditoría de los mismos casos, para poder cruzarla por request_id
     audit_lines: list[str] = []
     for audit_file in sorted(run_directory.glob("auditoria_*.log")):
-        audit_lines += audit_file.read_text(encoding="utf-8").splitlines()[:40]
+        for line in audit_file.read_text(encoding="utf-8").splitlines():
+            if json.loads(line).get("request_id") in chosen:
+                audit_lines.append(line)
     (LOGS_SAMPLE_DIRECTORY / f"muestra_auditoria_{model}.log").write_text(
         "\n".join(audit_lines) + "\n", encoding="utf-8"
     )
