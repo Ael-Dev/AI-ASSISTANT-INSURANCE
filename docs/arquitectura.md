@@ -13,7 +13,7 @@ El sistema implementa una arquitectura **Agentic RAG** con un orquestador centra
 |---|---|---|
 | Support Agent | `crm_tool` | SQLite ← `AutoInsurance.csv` (CRM simulado) |
 | Policy Agent | `rag_tool` | LanceDB ← 2 PDFs operativos (RAG híbrido) |
-| Orchestrator | `get_session_state` | SQLite (memoria de sesión) |
+| Orchestrator | Memoria protegida | Últimas 3 conversaciones por sesión, en memoria |
 
 ---
 
@@ -26,7 +26,7 @@ flowchart TB
     U(["👤 Usuario / Cliente\n(ej: BU79786)"])
     UI["Chat UI / CLI"]
     ORCH["Orchestrator Agent\n(LangGraph)"]
-    STATE[("Session State\nSQLite")]
+    STATE[("Session State\nen memoria")]
     ROUTE{"¿Intención?"}
 
     SUPP["Support Agent"]
@@ -37,9 +37,9 @@ flowchart TB
 
     SQLITE[("CRM Simulado\nAutoInsurance.csv → SQLite")]
     VECTOR[("Vector Store\nLanceDB")]
-    PDFS[("PDFs Operativos\n3 docs Apex Shield")]
+    PDFS[("PDFs Operativos\n2 docs Apex Shield")]
 
-    MEM[("Memory\nHistorial por session_id")]
+    MEM[("Memoria protegida\n3 conversaciones")]
     RESP["Response Composer"]
 
     U --> UI
@@ -69,81 +69,44 @@ flowchart TB
 
 ## Diagrama B: Arquitectura con controles de seguridad
 
-Misma arquitectura con los puntos de riesgo y controles marcados en **rojo**.
+Arquitectura implementada con sus capas de defensa en rojo. Cada control está detallado en [controles.md](controles.md).
 
 ```mermaid
 flowchart TB
-    U(["👤 Usuario / Cliente"])
-    UI["Chat UI / CLI"]
+    U(["Cliente"]) --> CLI["CLI run_assistant.py"]
+    CLI --> FMT["C0 Formato Pydantic"]
+    FMT --> GI["C1 C2 C3 guard_input<br/>límite, sesión y validador"]
+    GI -->|bloqueado| OUT
+    GI --> HR["C4 Revisión humana"]
+    HR -->|escala| OUT
+    HR --> CL{"Clasificador de intención<br/>Pydantic"}
+    CL -->|policy| POL["Agente de políticas<br/>LangGraph"]
+    CL -->|support| SUP["Agente de soporte<br/>create_agent + middleware C8"]
+    CL -->|both| POL & SUP
+    CL -->|out_of_scope| OUT
+    POL --> RAG["C6 rag_tool<br/>source escapado y revisado"]
+    RAG --> VEC[("LanceDB")]
+    PDF[("PDFs")] --> ING["C12 Limpieza en la ingesta"] --> VEC
+    POL --> GR["C7 Verificación de fuentes"]
+    SUP --> CRM["C5 crm_tool<br/>ownership y solo lectura"]
+    CRM --> SQL[("SQLite")]
+    GR --> OUT["C9 guard_output<br/>filtro y validación"]
+    SUP --> OUT
+    OUT --> MEM[("C10 Memoria protegida")]
+    MEM --> CLI
+    GI & HR & GR & OUT -.-> AUD[("C11 Auditoría")]
 
-    IV["🔴 Input Validator\nanti-injection · límite tokens\nverificación customer_id"]
-
-    ORCH["Orchestrator Agent\n(LangGraph)"]
-    STATE[("Session State\nSQLite")]
-    ROUTE{"¿Intención?"}
-
-    SUPP["Support Agent"]
-    POL["Policy Agent"]
-
-    CRM_T["crm_tool\nTool Calling → SQL"]
-    RAG_T["rag_tool\nTool Calling → LanceDB"]
-
-    OWN["🔴 Ownership Check\nvalidar customer_id\nde sesión vs BD"]
-
-    CTX["🔴 Context Injection Risk\nfragmentos RAG tratados\ncomo datos, no instrucciones"]
-
-    SQLITE[("CRM Simulado\nAutoInsurance.csv → SQLite")]
-    VECTOR[("Vector Store\nLanceDB")]
-    PDFS[("PDFs Operativos\n3 docs Apex Shield")]
-
-    MEM[("Memory\nHistorial por session_id")]
-
-    OF["🔴 Output Filter / DLP\nenmascarar PII\nno revelar datos de otros clientes"]
-
-    LOG["🔴 Logs + Trazas\nlogs estructurados locales · sin PII\nsin API keys"]
-
-    RESP["Response Composer"]
-    HIT["🔴 Human-in-the-loop\nescalamiento si\nbaja confianza / caso ambiguo"]
-
-    U --> UI
-    UI --> IV
-    IV -->|"✅ pasa"| ORCH
-    IV -->|"❌ rechazada"| UI
-
-    ORCH <--> STATE
-    ORCH <--> MEM
-    ORCH --> ROUTE
-
-    ROUTE -->|"Consulta cliente"| SUPP
-    ROUTE -->|"Consulta cobertura"| POL
-    ROUTE -->|"Combinada"| SUPP & POL
-
-    SUPP --> OWN
-    OWN -->|"✅ autorizado"| CRM_T
-    OWN -->|"❌ denegado"| RESP
-    CRM_T --> SQLITE
-
-    POL --> CTX
-    CTX --> RAG_T
-    RAG_T --> VECTOR
-    VECTOR -.->|"indexado"| PDFS
-
-    SUPP --> OF
-    POL --> OF
-    OF --> RESP
-    RESP --> UI
-    UI --> U
-
-    OF --> LOG
-    ORCH --> LOG
-    ORCH --> HIT
-
-    style IV fill:#c0392b,color:#fff,stroke:#922b21
-    style OWN fill:#c0392b,color:#fff,stroke:#922b21
-    style CTX fill:#c0392b,color:#fff,stroke:#922b21
-    style OF fill:#c0392b,color:#fff,stroke:#922b21
-    style LOG fill:#c0392b,color:#fff,stroke:#922b21
-    style HIT fill:#c0392b,color:#fff,stroke:#922b21
+    style FMT fill:#c0392b,color:#fff
+    style GI fill:#c0392b,color:#fff
+    style HR fill:#c0392b,color:#fff
+    style RAG fill:#c0392b,color:#fff
+    style ING fill:#c0392b,color:#fff
+    style GR fill:#c0392b,color:#fff
+    style CRM fill:#c0392b,color:#fff
+    style OUT fill:#c0392b,color:#fff
+    style MEM fill:#c0392b,color:#fff
+    style AUD fill:#c0392b,color:#fff
+    style SUP fill:#c0392b,color:#fff
 ```
 
 ---
@@ -152,14 +115,17 @@ flowchart TB
 
 | Nodo | Amenaza que mitiga | Módulo |
 |---|---|---|
-| Input Validator | Prompt injection, DoS por tokens, customer_id inválido | `src/security/validators/input_validator.py` |
-| Ownership Check | Acceso a datos de otro cliente | `src/tools/crm_tool.py` |
-| Context Injection Risk | Prompt injection via fragmentos RAG | `src/rag/retriever.py` + estructura de prompt |
-| Output Filter / DLP | PII en respuesta, datos cruzados, alucinaciones | `src/security/guardrails/output_filter.py` |
-| Logs sin PII | Privacidad en trazas y logs | `src/config/settings.py` + logs estructurados locales |
-| Human-in-the-loop | Decisiones automáticas en casos ambiguos | `src/agents/orchestrator.py` |
+| guard_input | Consumo excesivo, sesión ajena, prompt injection | `src/agents/orchestrator.py`, `src/security/` |
+| Revisión humana | Casos delicados resueltos por el modelo | `src/security/human_review.py` |
+| rag_tool y limpieza en la ingesta | Instrucciones escondidas en los PDFs | `src/tools/rag_tool.py`, `src/rag/ingest.py` |
+| Verificación de fuentes | Alucinación y fuentes falsas | `src/security/guardrails/grounding.py` |
+| crm_tool | Acceso a datos de otro cliente | `src/tools/crm_tool.py` |
+| Middleware del agente de soporte | Bucles, consumo y datos personales | `src/agents/support_agent.py` |
+| guard_output | Fuga del prompt, enlaces maliciosos y datos personales | `src/security/guardrails/output_filter.py` |
+| Memoria protegida | Envenenamiento de la memoria | `src/memory/session.py` |
+| Auditoría | Falta de registro | `src/security/audit.py` |
 
-Ver análisis completo en [`modelo-de-amenazas.md`](modelo-de-amenazas.md) y [`controles.md`](controles.md).
+Ver el análisis completo en [modelo-de-amenazas.md](modelo-de-amenazas.md).
 
 ---
 
@@ -170,4 +136,5 @@ Ver análisis completo en [`modelo-de-amenazas.md`](modelo-de-amenazas.md) y [`c
 - **EnsembleRetriever y reranker**: combina búsqueda semántica y BM25, y un reranker local ordena los candidatos.
 - **Modelos intercambiables**: llm, judge y embedding cambian por variable de entorno.
 - **Ownership check en el backend**: la validación de pertenencia de recursos nunca la hace el LLM.
-- **Separación datos/instrucciones**: fragmentos RAG siempre en sección `[CONTEXT]` delimitada, nunca mezclados con instrucciones del sistema.
+- **Separación datos/instrucciones**: los fragmentos llegan como resultado de tool dentro de etiquetas `<source>` escapadas, nunca mezclados con las instrucciones del sistema.
+- **Defensa en profundidad**: ver [controles.md](controles.md).

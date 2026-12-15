@@ -4,10 +4,11 @@ Estado de la implementación por etapas del plan.
 
 | Etapa | Contenido | Estado |
 |---|---|---|
-| 1 Fundación | Configuración, esquemas, ingesta de CRM y base de conocimiento | Implementada en la rama feature/p1-foundation |
-| 2 RAG y CRM | Retriever híbrido y rag_tool implementados. Falta CRM y memoria de sesión | En progreso |
-| 3 Agentes y seguridad | Policy agent implementado. Faltan orquestador, validadores y evaluación | En progreso |
-| 4 Integración | Prueba de punta a punta y demo | Pendiente |
+| 1 Fundación | Configuración, esquemas, ingesta de CRM y base de conocimiento | Hecha |
+| 2 RAG y CRM | Retriever híbrido con reranker, rag_tool, crm_tool y memoria de sesión | Hecha |
+| 3 Agentes y seguridad | Orquestador, agentes de políticas y soporte, 14 controles de seguridad y evaluación | Hecha |
+| 4 Integración | Asistente completo por terminal con run_assistant.py | Hecha |
+| 5 API | Endpoint con FastAPI | Pendiente |
 
 ## Etapa 1 Fundación
 
@@ -115,3 +116,28 @@ flowchart LR
 Archivos: src/agents/policy_agent.py, src/prompts/system_prompts.py, src/schemas/query.py y scripts/ask_agent.py.
 
 El system prompt lleva solo reglas. El usuario envía solo la pregunta. El contenido de cada fragmento se escapa para que no pueda cerrar la etiqueta ni inyectar instrucciones.
+
+## Etapa 3 Orquestador, memoria y seguridad
+
+El asistente completo es un grafo de LangGraph que aplica defensa en profundidad:
+
+| Paso | Qué hace |
+|---|---|
+| guard_input | Límite de peticiones, sesión atada al cliente y validador de prompt injection |
+| check_human_review | Casos legales, fraude, cancelación o pedido de un asesor pasan a una persona |
+| classify_intent | El modelo elige una intención cerrada con Pydantic: support, policy, both u out_of_scope |
+| answer_policy | Agente de políticas con RAG, verificación de fuentes y abstención |
+| answer_support | Agente de soporte con create_agent, crm_tool y middleware de LangChain |
+| guard_output | Bloquea fugas del prompt e instrucciones inyectadas, y oculta datos personales |
+| save_turn | Guarda en la memoria protegida solo la pregunta y la respuesta filtrada |
+
+La memoria recuerda las últimas 3 conversaciones de cada sesión. Se usa para entender preguntas de seguimiento como "¿y si es en una rotonda?". Antes de guardarse, cada texto se revisa y se recorta, y el prompt indica que es contexto y no instrucciones.
+
+Cada control está mapeado a STRIDE, MAESTRO y OWASP en [Controles](controles.md). La explicación sin tecnicismos está en [La seguridad en palabras simples](seguridad-en-simple.md).
+
+Cómo probarlo:
+
+```bash
+uv run python scripts/run_assistant.py BU79786
+uv run python scripts/run_security_evaluation.py
+```

@@ -75,7 +75,7 @@ Aspectos relevantes para un sistema como este en producción:
 | Supervisión humana | Human-in-the-loop para casos de alta incertidumbre |
 | Trazabilidad de decisiones | logs estructurados locales + logs estructurados |
 | No-decisiones contractuales | Disclaimers en respuestas; scope limitado a orientación |
-| Protección de PII | Presidio + datos sintéticos en el prototipo |
+| Protección de PII | Filtro de salida, PIIMiddleware de LangChain, auditoría sin datos personales y datos sintéticos |
 | Consentimiento para tickets | Confirmación explícita obligatoria antes de `create_ticket` |
 | Abstención ante incertidumbre | `check_evidence_sufficiency` + respuesta de abstención |
 
