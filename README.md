@@ -5,7 +5,7 @@ Asistente de soporte para una aseguradora de autos, construido como prototipo ac
 Es una demo académica que corre en local con datos sintéticos o públicos. No es un producto listo para clientes reales.
 
 > Proyecto académico · Curso de Ciberseguridad en IA
-> Diseño: [AI-ASSISTANT-INSURANCE-Agentic-RAG-Architecture.md](AI-ASSISTANT-INSURANCE-Agentic-RAG-Architecture.md)
+> Arquitectura: [docs/arquitectura.md](docs/arquitectura.md)
 > Página del proyecto: [ael-dev.github.io/AI-ASSISTANT-INSURANCE](https://ael-dev.github.io/AI-ASSISTANT-INSURANCE/)
 > Resultados de los ataques: [docs/evaluacion.md](docs/evaluacion.md)
 > Cómo usarlo en local: [docs/uso-local.md](docs/uso-local.md)

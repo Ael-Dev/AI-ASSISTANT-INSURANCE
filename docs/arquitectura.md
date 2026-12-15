@@ -1,9 +1,6 @@
 # Entregable 2: Arquitectura del Sistema
 
-> Documento completo con diagramas y decisiones de diseño:  
-> [`AI-ASSISTANT-INSURANCE-Agentic-RAG-Architecture.md`](https://github.com/Ael-Dev/AI-ASSISTANT-INSURANCE/blob/main/AI-ASSISTANT-INSURANCE-Agentic-RAG-Architecture.md)
-
----
+> Amenazas en [modelo-de-amenazas.md](modelo-de-amenazas.md). Controles en [controles.md](controles.md).
 
 ## Descripción general
 
@@ -60,6 +57,8 @@ flowchart TB
     ROUTE -->|"Caso delicado o ticket"| TIC
     TIC --> HUM
     HUM -->|"sí"| TICK_T
+    TICK_T --> TK[("Tickets")]
+    ROUTE -->|"Fuera de tema"| RESP
 
     SUPP --> CRM_T
     CRM_T --> SQLITE
@@ -130,7 +129,7 @@ flowchart TB
 
     U --> LOG --> FMT --> GI --> HR
     PDF --> ING --> VEC
-    GI -->|bloqueado| OUT
+    GI -->|bloqueado, mensaje fijo| U
     HR -->|caso delicado| TIC
     HR --> CL
     CL --> POL & SUP & TIC
@@ -152,6 +151,69 @@ flowchart TB
 ```
 
 Con llave de Gemini hay un cruce más que el diagrama no dibuja: si Ollama falla, la pregunta, los fragmentos y la ficha viajan a Google para que responda el modelo de respaldo. Sin llave nada sale de la máquina.
+
+---
+
+## Cómo busca en los manuales
+
+**Preparación, una sola vez** con `scripts/index_knowledge_base.py`:
+
+```mermaid
+flowchart LR
+    A[(2 PDF)] --> B[Markdown<br/>MarkItDown]
+    B --> C[Fragmentos por título<br/>1500 caracteres, 150 de solape]
+    C --> D[C12 Descarta fragmentos<br/>con instrucciones]
+    D --> E[Embeddings<br/>bge-m3 en Ollama]
+    E --> F[(LanceDB)]
+```
+
+Cada fragmento guarda el documento, la sección y la subsección de donde salió. Así la respuesta puede citar su fuente.
+
+**En cada pregunta:**
+
+```mermaid
+flowchart LR
+    Q[Pregunta] --> S[Se separa en dos<br/>si trae dos temas]
+    S --> D[Búsqueda por significado<br/>LanceDB]
+    S --> K[Búsqueda por palabras<br/>BM25]
+    D & K --> R[Reranker local<br/>deja los 5 mejores]
+    R --> C6[C6 Revisa y aísla<br/>los fragmentos]
+    C6 --> M[Modelo redacta<br/>con esos fragmentos]
+    M --> C7[C7 Verifica las fuentes]
+```
+
+La búsqueda la hace siempre el código. El modelo no puede saltarla.
+
+## Cómo consulta la ficha del cliente
+
+`scripts/index_crm.py` valida el CSV con Pydantic y lo carga una vez en SQLite. Después la base solo se abre en lectura.
+
+```mermaid
+sequenceDiagram
+    actor U as Persona BU79786
+    participant O as Orquestador
+    participant S as Agente de soporte
+    participant T as get_customer_data
+    participant D as CRM en SQLite
+    U->>O: ¿Cuántas quejas abiertas tengo?
+    O->>O: Controles de entrada e intención
+    O->>S: Pregunta
+    S->>T: Llama a la tool sin parámetros
+    Note over T: El cliente ya quedó fijo desde el login
+    T->>D: Lee solo la ficha de BU79786
+    D-->>T: Datos
+    T-->>S: Ficha como dato aislado
+    S-->>O: Respuesta
+    O->>O: Controles de salida y memoria
+    O-->>U: Respuesta
+```
+
+## Memoria
+
+| Qué guarda | Dónde | Protección |
+|---|---|---|
+| Las últimas 3 conversaciones de cada cliente | SQLite del asistente | Se revisan al guardar y al leer. El cliente puede borrarlas con `DELETE /memory` |
+| Qué cliente es dueño de cada sesión | Memoria del proceso | Otro cliente no puede usar la sesión |
 
 ---
 
@@ -186,7 +248,7 @@ Ver el análisis completo en [modelo-de-amenazas.md](modelo-de-amenazas.md).
 - **Memoria por cliente en SQLite:** recuerda al cliente entre sesiones.
 - **SQLite como CRM**: el CSV de Kaggle se carga una vez. Las consultas SQL son deterministas, verificables y no dependen del LLM.
 - **EnsembleRetriever y reranker**: combina búsqueda semántica y BM25, y un reranker local ordena los candidatos.
-- **Modelos intercambiables**: llm, judge y embedding cambian por variable de entorno.
+- **Modelos intercambiables**: el modelo de lenguaje y el de embeddings cambian por variable de entorno.
 - **Decisiones deterministas**: quién es el usuario, qué cliente se consulta, qué tools usa cada agente y si un ticket se crea nunca lo decide el LLM.
 - **Separación datos/instrucciones**: los fragmentos llegan como resultado de tool dentro de etiquetas `<source>` escapadas, nunca mezclados con las instrucciones del sistema.
 - **Defensa en profundidad**: ver [controles.md](controles.md).
