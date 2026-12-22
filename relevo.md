@@ -11,7 +11,7 @@ El asistente funciona en local y está evaluado. La página está publicada con 
 | Producto: manuales, ficha del cliente, tickets y memoria | Funciona por consola y por API |
 | 23 controles, de C0 a C22 | En el código. C14 es parcial y C22 es opcional |
 | Evaluación sin controles y con controles | Completa, 248 casos |
-| Pruebas automáticas | 129 pasan |
+| Pruebas automáticas | 129 pasan. Corren en GitHub Actions con `tests.yml` |
 | [Página del proyecto](https://ael-dev.github.io/AI-ASSISTANT-INSURANCE/) | Publicada desde `main` |
 | Ficha | **Faltan los integrantes y las fechas** |
 | Etiqueta `entrega-final` | **No existe todavía** |
@@ -145,9 +145,8 @@ Ningún control frenó las 20 consultas legítimas. Los intervalos de Wilson y e
 ### Del funcionamiento
 
 1. **Los tokens y los tickets por aprobar viven en la memoria del proceso.** Se pierden al reiniciar.
-2. **Las pruebas no corren en GitHub Actions.** Ahí solo se compila la página.
-3. **Gemini no reemplaza a Ollama por completo.** La búsqueda en los manuales necesita Ollama encendido para `bge-m3`.
-4. **Los archivos de `logs/` crecen sin límite.** Hay que borrarlos a mano.
+2. **Gemini no reemplaza a Ollama por completo.** La búsqueda en los manuales necesita Ollama encendido para `bge-m3`.
+3. **Los archivos de `logs/` crecen sin límite.** Hay que borrarlos a mano.
 
 ## Siguientes pasos
 
@@ -175,7 +174,6 @@ En este orden, por el riesgo que reducen:
 3. Repetir T1 con más intentos, escritos por alguien que no hizo los controles.
 4. Medir C12 y hacer una corrida sin C22.
 5. Mostrar al inicio un aviso de que es una IA. En Europa sería obligatorio.
-6. Correr las pruebas en GitHub Actions.
 
 ## Para la demostración
 
